@@ -137,6 +137,11 @@ public class XposedEntry implements IXposedHookLoadPackage {
             final boolean wantSysProp = HookConfig.enableSysProp();
             final boolean wantChannel = HookConfig.enableChannel();
 
+            // 先定游戏策略：第五人格固定 PC（对外不开放三端字段），光遇等保持自选三端。
+            // 必须早于下面的 JsonHook.install —— 后者要读这个策略决定是否改写三端字段。
+            // 只记策略，不挂 Hook：加固包此刻还没解密，真正的挂载在 attachBaseContext 之后。
+            PlatformHook.configure(targetProbe(lpparam), HookFlags.FORCE_PLATFORM);
+
             if (HookFlags.DISABLE_SYSTEM_HOOK || !wantSysProp) {
                 HookLogger.log("跳过 SystemHook（ro.build.id）："
                         + (wantSysProp ? "诊断开关" : "界面开关") + "关闭");
@@ -164,8 +169,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
             }
 
             // 平台/渠道的 Hook 不在这里挂：这个时刻加固包还没解密，强拉类会让容器崩。
-            // 只记下「这个包该用哪个平台值」，真正的挂载在 Application.attachBaseContext 之后。
-            PlatformHook.configure(targetProbe(lpparam), HookFlags.FORCE_PLATFORM);
+            // 策略已在上面 configure 记好，真正的挂载在 Application.attachBaseContext 之后。
 
             // 容器（元萝卜）里 {@code Application.attachBaseContext} 那层 hook 可能压根进不了回调，
             // 一旦如此，attachBaseContext 里的安装就永远不会执行——表现正是「不崩、也没效果」。

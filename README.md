@@ -171,19 +171,19 @@ SystemProperties.get("ro.build.id", def) → "V417IR"   // MuMu 的 build id
 
 | 游戏 | 策略 | 说明 |
 | --- | --- | --- |
-| 光·遇 `com.netease.sky` | 自选三端 | **不 hook** `SdkNetease.getPlatform()`，让 SDK 按渠道放出选择界面 |
-| 第五人格 `com.netease.dwrg` | 固定 PC | hook `getPlatform()` 强制返回 `pc` |
+| 光·遇 `com.netease.sky` | 自选三端 | **不 hook** `SdkNetease.getPlatform()`，让 SDK 按渠道放出选择界面；改写三端开关字段 |
+| 第五人格 `com.netease.dwrg` | 固定 PC | hook `getPlatform()` 强制返回 `pc`，**不改写三端开关字段**（切账号不再弹三端选择） |
 
 为什么光遇不能强制平台：`SdkNetease.getPlatform()` 的返回值就是"玩家选了哪一端"，强制它会**顶掉选择界面**，直接进游戏。所以光遇只伪装渠道，让 SDK 自己弹三端；第五人格则是需要固定成 PC。
 
-同时兜住登录响应里的三端开关：
+**三端开关字段只对光遇这类「自选三端」游戏改写**（v5.28 修正）：
 
 ```java
 JSONObject.optBoolean("select_platform")  → true
 JSONObject.optJSONArray("select_platforms") → [1, 2, 8]   // 1=Android 2=iOS 8=模拟器
 ```
 
-`select_platforms` 会在两个地方出现（登录响应 / mpay 请求 `com.netease.mpay.server.request.k`），谁先被调用就改谁，两处都挂。
+第五人格固定 PC 时这两处**都不安装**——否则平台已经是 `pc`、响应却说"可选三端"，切换账号时会错误地弹出 iOS/Android/模拟器选择框。自检行的「三端」会显示 `固定PC` 表示按策略跳过。`select_platforms` 会在两个地方出现（登录响应 / mpay 请求 `com.netease.mpay.server.request.k`），谁先被调用就改谁，两处按同一策略处理。
 
 ### 4. 容器适配（重点）
 

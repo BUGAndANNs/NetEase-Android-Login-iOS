@@ -27,6 +27,14 @@ public final class JsonHook {
         if (installed) {
             return;
         }
+        // 第五人格固定 PC：它不需要三端选择，改写 select_platform(s) 会让切换账号时
+        // 错误地弹出 iOS/Android/模拟器选择框。这层本来就是光遇「自选三端」专属。
+        if (!PlatformHook.exposePlatforms()) {
+            installed = true;
+            HookLogger.mark(HookLogger.KEY_JSON, true, "skip:固定PC");
+            HookLogger.log("JsonHook: 固定 PC 游戏，跳过三端字段改写");
+            return;
+        }
         anyOk = false;
         try {
             Class<?> jsonObject = XposedHelpers.findClass("org.json.JSONObject", classLoader);
@@ -111,6 +119,10 @@ public final class JsonHook {
      */
     public static void installMpayHelper(ClassLoader classLoader) {
         if (mpayHooked || classLoader == null) {
+            return;
+        }
+        // 同 install()：固定 PC 游戏不放三端字段，兜底路径也要跳过。
+        if (!PlatformHook.exposePlatforms()) {
             return;
         }
         Class<?> helper = ClassWatcher.loaded(classLoader, MPAY_HELPER_CLASS);

@@ -79,6 +79,13 @@ public final class PlatformHook {
     private static volatile boolean forcePlatform;
     private static volatile boolean platformHooked;
     private static volatile boolean channelHooked;
+    /**
+     * 是否开放登录响应里的三端字段（{@code select_platform} / {@code select_platforms}）。
+     * <p>光遇是「自选三端」，需要 {@link JsonHook} 把这两个字段改写为三端；
+     * 第五人格是「固定 PC」，改写它会让切换账号时错误地弹出三端选择框——所以关掉。
+     * 由 {@link #configure} 按探测串决定，默认 {@code true} 保持原行为。</p>
+     */
+    private static volatile boolean exposePlatforms = true;
 
     /**
      * 渠道伪装总开关，对应界面上的「模块功能 → 渠道伪装」。
@@ -112,6 +119,13 @@ public final class PlatformHook {
         boolean dwrg = probe != null && probe.contains("dwrg");
         platform = dwrg ? PLATFORM_DWRG : PLATFORM_SKY;
         forcePlatform = force || dwrg;
+        // 第五人格固定 PC：不能再放三端字段，否则切账号会弹出 iOS/Android/模拟器选择框。
+        exposePlatforms = !dwrg;
+    }
+
+    /** 当前游戏是否应开放三端选择字段（光遇等 true，第五人格 false）。 */
+    public static boolean exposePlatforms() {
+        return exposePlatforms;
     }
 
     public static String currentPlatform() {
