@@ -554,7 +554,7 @@ SystemProperties.set  →  ro.build.id = V417IR
 反射代理              →  getChannel() = netease.mumu2_free_dev
 ```
 
-本项目的实现按「容器 / 面具」两种运行场景重写，能力集是它的超集：多 ClassLoader、Class 身份去重、异常隔离、懒加载 + `findLoadedClass` 轮询补挂、注入诊断、平台选择、生命周期适配。补充两个可核对的事实：`netease-mumu` 的 `JsonHook.kt` 自己在注释里写着「老 HOOK 方案」，而它的 `XposedInit` **根本没有调用它**；它的 `handleLoadPackage` 也没有任何包名门禁。
+本项目的实现按「容器 / 面具」两种运行场景重写，能力集是它的超集：多 ClassLoader、Class 身份去重、异常隔离、懒加载 + `findLoadedClass` 轮询补挂、注入诊断、平台选择、生命周期适配。补充可核对的事实：`netease-mumu` 的 `JsonHook.kt` 注释里写着「老 HOOK 方案」；**自上游 v1.0.2（2026-12-03）起，`XposedInit` 已经把它作为 legacy JSON fallback 调用**（此前版本确实没有调用）。上游 v1.0.3（2026-12-05）新增的阴阳师渠道与按游戏分流，本项目已在 v5.32 全部对齐——当前上游代码无待同步项。
 
 ### 3. hook 组织方式：早期 [南一](https://github.com/BUGAndANNs) 自己研究的整理
 
