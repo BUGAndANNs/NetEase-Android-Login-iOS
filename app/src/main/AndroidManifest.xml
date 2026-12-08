@@ -31,9 +31,11 @@
         <meta-data
             android:name="xposeddescription"
             android:value="@string/xposed_description" />
+        <!-- 93+ 启用 LSPosed 新版 XSharedPreferences：配置由框架放到跨进程可读目录，
+             避免 Android 12+ 的 SELinux category 让游戏进程读不到模块 prefs -->
         <meta-data
             android:name="xposedminversion"
-            android:value="82" />
+            android:value="93" />
         <meta-data
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />

@@ -55,12 +55,20 @@
 
 ### Xposed 模块（注入侧）
 
-- **按设备自动分流**：有面具（真机 / 模拟器）→「面具直连」，所有网易游戏都会注入；没有面具 →「框架限定」，只认已验证的三款（详见[两种运行模式](#7-两种运行模式面具直连--框架限定)）。已实测游戏见[兼容性矩阵](#五兼容性矩阵)的清单表。
-- **MuMu 渠道伪装**：`netease.mumu2_free_dev`，覆盖 4 个取渠道的出口。
-- **MuMu 设备标识**：`SystemProperties.get("ro.build.id")` → `V417IR`。
-- **平台选择**：`select_platform` / `select_platforms` 三端开关，光·遇为「自选三端」，第五人格为「PC」。
-- **容器适配**：多 ClassLoader 观察、延迟注入、`Instrumentation.newActivity` 拿真实 loader。
-- **诊断与自保**：`WYLoginIOS` 日志、四路落盘、hook 全包 try/catch、启动检测。
+> **v5.34 起注入侧提供两套逻辑，由模块 App「模块功能」里的「上游方案」开关切换（默认关，即默认走旧版极简逻辑）。** 下方旧章节（二合一架构、运行模式、平台选择中的第五人格固定 PC 等）描述的是 v5.31 及更早的行为，仅供历史参考。
+>
+> **v5.41 修复开关读取**：Android 12+ 上模块 prefs 文件带独立 SELinux category，游戏进程即使看到 664 权限也读不到，导致「App 里勾选了上游，弹窗却还是南一」。现按 LSPosed 官方方案声明 `xposedminversion=93`，改用 `MODE_WORLD_READABLE` 写配置，并自动把旧勾选迁移到跨进程可读目录。升级后**先打开一次模块 App**，再彻底杀掉游戏进程重启，日志/弹窗应显示 `可读 use_upstream=true → 上游方案`。
+
+- **旧版极简逻辑（默认，开关关闭）**：照搬旧版源码对光遇 / 第五人格的 Hook，**去掉版本验证、全版本适用**：
+  - 光遇 → 三端字段 + 两参数 `SystemProperties.get("ro.build.id", …)` → `V417IR`，不 hook `getPlatform`；
+  - 第五人格 → `Application.attach` / `Activity.onCreate` 里 hook `SdkNetease.getPlatform() → pc`，不装三端字段、不装渠道反射代理。
+  - 这套链路刻意不装 `Class.getDeclaredMethod/getMethod` 反射 Hook，用于兼容真机 KernelSU + 老 LSPosed。
+- **上游方案（开关开启）**：与 [netease-mumu](https://github.com/Naptila/netease-mumu) 完全一致的三 Hook——
+  - **MuMu 渠道**：hook `Class.getDeclaredMethod/getMethod` 的查找阶段，返回模块代理方法。按包名分流：光遇 / 猫和老鼠 / 其他 → `netease.mumu2_free_dev`，第五人格 / 明日之后 → `netease.wyzymnqsd_cps_dev`，阴阳师 → `netease.mumumnqmacos_cps_dev`。
+  - **MuMu 设备标识**：只拦截两参数 `SystemProperties.get("ro.build.id", …)` → `V417IR`；**不改 `Build.ID` 静态字段**。
+  - **三端字段**：`JSONObject.optBoolean("select_platform")` → `true`，`optJSONArray("select_platforms")` → `[1,2,8]`。
+- **实测背景**：一加 Pad Pro + KernelSU + LSPosed 1.9.2 (7024) 上，旧版重 Hook 链路会让第五人格 / 光遇启动闪退或卡 Logo；极简链路在同环境实测可用。
+- **日志与提示**：所有结论只输出 `WYLoginIOS` 日志，不写 `wy_diag.txt`；日志页 / logcat 会随机附一行作者与 Q 群信息；注入成功时弹一次简洁提示（含作者与 Q 群）。
 
 ---
 
@@ -171,10 +179,12 @@ SystemProperties.get("ro.build.id", def) → "V417IR"   // MuMu 的 build id
 
 | 游戏 | 策略 | 说明 |
 | --- | --- | --- |
-| 光·遇 `com.netease.sky` | 自选三端 | **不 hook** `SdkNetease.getPlatform()`，让 SDK 按渠道放出选择界面；改写三端开关字段 |
-| 第五人格 `com.netease.dwrg` | 固定 PC | hook `getPlatform()` 强制返回 `pc`，**不改写三端开关字段**（切账号不再弹三端选择） |
+| 光·遇 `com.netease.sky` | 自选三端 | 三端字段改写；默认极简逻辑不装渠道反射 |
+| 第五人格 `com.netease.dwrg` | 固定 PC（默认） | hook `getPlatform() → pc`，不装三端字段；开启「上游方案」后走渠道分流 `netease.wyzymnqsd_cps_dev` |
 
-为什么光遇不能强制平台：`SdkNetease.getPlatform()` 的返回值就是"玩家选了哪一端"，强制它会**顶掉选择界面**，直接进游戏。所以光遇只伪装渠道，让 SDK 自己弹三端；第五人格则是需要固定成 PC。
+> **v5.34 变更**：上表是默认（「上游方案」开关关闭）时的策略——第五人格固定 PC、不改写三端字段，切账号不再弹三端选择，且全版本适用（不再校验游戏版本）。开启该开关后回到 v5.32 的上游三 Hook 方案，第五人格走渠道分流，切账号可能仍弹三端。
+
+历史上为什么光遇不能强制平台：`SdkNetease.getPlatform()` 的返回值就是"玩家选了哪一端"，强制它会**顶掉选择界面**，直接进游戏。所以光遇只伪装渠道，让 SDK 自己弹三端。
 
 **三端开关字段只对光遇这类「自选三端」游戏改写**（v5.28 修正）：
 
@@ -195,22 +205,27 @@ JSONObject.optJSONArray("select_platforms") → [1, 2, 8]   // 1=Android 2=iOS 8
 | 注入时机太早，真实 dex 还没解密完 | `ClassWatcher` 250ms 起轮询 `findLoadedClass`，最长 6 分钟，支持多 ClassLoader |
 | `Application.onCreate` 在容器里不回调 | 就绪点改到 `Instrumentation.newActivity`，并用 1 秒轮询兜底 |
 
-### 5. 诊断
+### 5. 诊断（v5.30 起不落盘）
 
-容器内 `/sdcard` 写入会被重定向到沙盒，外部看不到，所以**日志一律看 logcat**：
+容器内 `/sdcard` 写入会被重定向到沙盒，外部看不到，所以从 v5.30 起**彻底取消 `wy_diag.txt` 落盘**，所有结论只走日志：
 
 ```bash
 adb logcat -s WYLoginIOS
 ```
 
+也可以直接在 LSPosed → 日志里过滤 `WYLoginIOS`。
+
 模块会打：
 
-- 门禁判定（`注入 pkg=... proc=...`）
-- 每个 hook 出口的挂载结果与首次命中
-- `appChannel: unknown -> mumu` 这类状态迁移
-- 自检行：`机型=OK 三端=OK 渠道=OK 平台=自选 hits=...`
+- 模块版本（`模块加载 v5.34 pkg=... proc=...`）与注入链路（`框架兼容模式已启用` / 上游三 Hook）
+- 各 Hook 的挂载结果与首次命中
+- 每次进程启动随机附一行：`作者：南一          作者Q群：930369930`
 
-`Diag` 还会在 `/sdcard/Android/media/<包名>/` 留一份（能写就写，写不进不影响功能）。
+> 「上游方案」开关在模块 App 的「模块功能」卡片里，默认关（走旧版极简逻辑），开启后用上游三 Hook，改完重启游戏生效；没有自检行与定时结论——这些随重 Hook 链路一起移除了。
+
+> **注入提示**：游戏启动、模块生效时会弹一次提示：`网易iOS登录 · 模块已生效 / 作者：南一 作者Q群：930369930`。提示里不展示包名、Hook 结果、路径等技术细节，这些信息只写进日志。
+
+> v5.30 起 `Diag` 只做内存计数 + 日志输出，**不再写 `wy_diag.txt`、不再落任何诊断文件**；下方「诊断开关」等段落描述的是旧版行为，仅供历史参考。
 
 ### 6. 诊断开关
 

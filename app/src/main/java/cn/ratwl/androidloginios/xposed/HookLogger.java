@@ -1,5 +1,9 @@
 package cn.ratwl.androidloginios.xposed;
 
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import de.robv.android.xposed.XposedBridge;
 
 /**
@@ -11,6 +15,14 @@ import de.robv.android.xposed.XposedBridge;
 public final class HookLogger {
 
     public static final String TAG = "WYLoginIOS";
+
+    /** 每次进程启动只随机插一条，不刷屏。 */
+    public static final String CREDIT = "作者：南一          作者Q群：930369930";
+
+    private static final AtomicInteger LOG_SEQ = new AtomicInteger();
+    private static final AtomicBoolean CREDIT_SHOWN = new AtomicBoolean();
+    /** 在前 5 条日志里随机挑一条附带作者信息，每条进程只出一次。 */
+    private static final int CREDIT_AT = 1 + ThreadLocalRandom.current().nextInt(5);
 
     public static final String KEY_SYSTEM = "system";
     public static final String KEY_JSON = "json";
@@ -37,20 +49,45 @@ public final class HookLogger {
      * 这是文件写不出去时的最后一条取证通道。
      */
     public static void log(String message) {
-        try {
-            XposedBridge.log(TAG + ": " + message);
-        } catch (Throwable ignored) {
-        }
-        try {
-            android.util.Log.i(TAG, message);
-        } catch (Throwable ignored) {
-        }
+        raw(TAG + ": " + message);
+        maybeCredit();
     }
 
     public static void log(Throwable t) {
         try {
             XposedBridge.log(t);
         } catch (Throwable ignored) {
+        }
+        maybeCredit();
+    }
+
+    /** 不经过 credit 的底层输出，避免递归。 */
+    private static void raw(String line) {
+        try {
+            XposedBridge.log(line);
+        } catch (Throwable ignored) {
+        }
+        try {
+            android.util.Log.i(TAG, line.startsWith(TAG + ": ")
+                    ? line.substring(TAG.length() + 2) : line);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 作者信息在每次进程启动的前 5 条日志里随机挑一条插入，只出一次。
+     * 这样既能保证用户看得到，又不会每条日志都刷同一行。
+     */
+    private static void maybeCredit() {
+        if (CREDIT_SHOWN.get()) {
+            return;
+        }
+        int n = LOG_SEQ.incrementAndGet();
+        if (n < CREDIT_AT) {
+            return;
+        }
+        if (CREDIT_SHOWN.compareAndSet(false, true)) {
+            raw(TAG + ": " + CREDIT);
         }
     }
 

@@ -100,6 +100,9 @@ public class MainActivity extends Activity {
         p = Palette.of(this);
         applyWindowChrome();
 
+        // 打开 App 即放开配置读取权限，避免开关写入后游戏进程读不到（无需手动拨开关）
+        ModuleConfig.ensureReadable(this);
+
         MpayBridgeSession.cleanup(this);
         restoreSelectedGame();
         restoreDirectoryState(savedInstanceState);
@@ -288,6 +291,9 @@ public class MainActivity extends Activity {
                 p.textDim, false));
         titleRow.addView(titleBox, UiKit.weightedWrap(1f));
         card.addView(titleRow, UiKit.matchWrap());
+
+        // 与上方标题/副标题拉开一点距离
+        card.addView(UiKit.spacer(this, 10));
 
         // 头部双入口：GitHub 开源仓库 + BiliBili 空间（对齐上游 HeaderLinkChip）
         LinearLayout linkRow = UiKit.row(this, Gravity.CENTER_VERTICAL);
@@ -508,16 +514,26 @@ public class MainActivity extends Activity {
         card.setPadding(pad, pad, pad, UiKit.dp(this, 10));
         card.addView(UiKit.text(this, "模块功能", 16f, p.text, true));
         card.addView(UiKit.text(this,
-                "把游戏伪装成 MuMu 模拟器；开关写入模块配置，重启游戏后生效", 11.5f,
-                p.textDim, false));
+                "默认使用南一框架逻辑：全版本适用，兼容真机 KernelSU / 老 LSPosed。",
+                11.5f, p.textDim, false));
         card.addView(UiKit.spacer(this, 6));
 
-        card.addView(switchRow("MuMu 渠道",
-                "渠道 → netease.mumu2_free_dev（getChannel / getCustomCpsChannel）",
-                ModuleConfig.KEY_CHANNEL, true), UiKit.matchWrap());
-        card.addView(switchRow("MuMu 设备标识",
-                "SystemProperties.get(ro.build.id) → V417IR",
-                ModuleConfig.KEY_SYSPROP, true), UiKit.matchWrap());
+        card.addView(switchRow("上游方案",
+                "开启：上游；关闭：南一框架逻辑（默认）",
+                ModuleConfig.KEY_USE_UPSTREAM, false), UiKit.matchWrap());
+        card.addView(UiKit.spacer(this, 6));
+
+        card.addView(UiKit.text(this, "开启后使用上游方案：", 11.5f, p.textDim, false));
+        card.addView(UiKit.text(this, "· MuMu 渠道：让游戏识别为 MuMu 渠道",
+                12f, p.text, false), UiKit.matchWrap());
+        card.addView(UiKit.text(this, "· MuMu 设备标识：让游戏识别为 MuMu 设备",
+                12f, p.text, false), UiKit.matchWrap());
+        card.addView(UiKit.text(this, "· 三端字段：让游戏显示 iOS / Android / 模拟器选择",
+                12f, p.text, false), UiKit.matchWrap());
+        card.addView(UiKit.spacer(this, 4));
+        card.addView(UiKit.text(this,
+                "开关写入模块配置，重启游戏后生效。",
+                11.5f, p.textDim, false));
 
         panel.addView(card, UiKit.matchWrap());
         panel.addView(UiKit.spacer(this, 12));
@@ -619,8 +635,7 @@ public class MainActivity extends Activity {
         toggle.setOnCheckedChange(new ToggleView.OnCheckedChange() {
             @Override
             public void onCheckedChanged(boolean checked) {
-                ModuleConfig.editable(MainActivity.this).edit()
-                        .putBoolean(key, checked).apply();
+                ModuleConfig.saveBoolean(MainActivity.this, key, checked);
             }
         });
         row.addView(toggle);
