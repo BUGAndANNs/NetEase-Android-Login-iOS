@@ -35,7 +35,10 @@ public final class GameChannelCatalog {
     private static final String ASSET_FILE_NAME = "channel_catalog.json";
     private static final String CLOUD_CACHE_FILE_NAME = "channel_catalog_cloud.json";
     private static final int MAX_REMOTE_BYTES = 2 * 1024 * 1024;
-    private static final String DEFAULT_GITHUB_RELEASES_URL = "https://github.com/Naptila/netease-ios/releases/latest";
+    public static final String DEFAULT_GITHUB_RELEASES_URL =
+            "https://github.com/BUGAndANNs/NetEase-Android-Login-iOS/releases/latest";
+    /** 国内网络不佳时用于镜像访问 Release 页 / 资源的前缀（可替换为其它支持 GitHub 的反代）。 */
+    public static final String GITHUB_MIRROR_PREFIX = "https://gh-proxy.com/";
 
     public enum CatalogSource { BUNDLED, CLOUD }
 
@@ -104,6 +107,17 @@ public final class GameChannelCatalog {
         }
     }
 
+    public static final class AppUpdateCheck {
+        public final AppUpdateOffer offer;
+        /** GitHub Release 接口是否成功返回（用于区分「已是最新」与「网络失败」）。 */
+        public final boolean remoteReached;
+
+        public AppUpdateCheck(AppUpdateOffer offer, boolean remoteReached) {
+            this.offer = offer;
+            this.remoteReached = remoteReached;
+        }
+    }
+
     private static final class RemoteEndpoint {
         final String label;
         final String url;
@@ -120,11 +134,22 @@ public final class GameChannelCatalog {
         }
     }
 
-    private static final RemoteEndpoint GITHUB_LATEST_RELEASE_ENDPOINT = new RemoteEndpoint(
-            "GitHub Releases",
-            "https://api.github.com/repos/Naptila/netease-ios/releases/latest",
-            mapOf("Accept", "application/vnd.github+json", "X-GitHub-Api-Version", "2022-11-28"),
-            5000, 8000);
+    private static final String GITHUB_LATEST_RELEASE_API =
+            "https://api.github.com/repos/BUGAndANNs/NetEase-Android-Login-iOS/releases/latest";
+
+    /** 更新检测多线路：GitHub 官方直连优先，失败后依次走国内可访问的 GitHub 反代。 */
+    private static final List<RemoteEndpoint> GITHUB_LATEST_RELEASE_ENDPOINTS = new ArrayList<>();
+    static {
+        Map<String, String> headers = mapOf(
+                "Accept", "application/vnd.github+json",
+                "X-GitHub-Api-Version", "2022-11-28");
+        GITHUB_LATEST_RELEASE_ENDPOINTS.add(new RemoteEndpoint(
+                "GitHub API", GITHUB_LATEST_RELEASE_API, headers, 3000, 4500));
+        GITHUB_LATEST_RELEASE_ENDPOINTS.add(new RemoteEndpoint(
+                "gh-proxy", GITHUB_MIRROR_PREFIX + GITHUB_LATEST_RELEASE_API, headers, 3500, 5000));
+        GITHUB_LATEST_RELEASE_ENDPOINTS.add(new RemoteEndpoint(
+                "ghfast", "https://ghfast.top/" + GITHUB_LATEST_RELEASE_API, headers, 3500, 5000));
+    }
 
     private static final List<RemoteEndpoint> REMOTE_ENDPOINTS = new ArrayList<>();
     static {
@@ -372,6 +397,14 @@ public final class GameChannelCatalog {
     }
 
     public static AppUpdateOffer checkAppUpdate(Context context, CatalogMeta syncedCatalogMeta) {
+        return checkAppUpdateDetailed(context, syncedCatalogMeta).offer;
+    }
+
+    /**
+     * 检测应用更新：优先查询本仓库 GitHub 最新 Release，失败则退回渠道目录版本。
+     * 更新说明优先取 Release body（本仓库发布时写入完整更新记录），为空时再退回目录内置 changelog。
+     */
+    public static AppUpdateCheck checkAppUpdateDetailed(Context context, CatalogMeta syncedCatalogMeta) {
         String currentAppVersion;
         try {
             currentAppVersion = context.getApplicationContext().getPackageManager()
@@ -379,9 +412,8 @@ public final class GameChannelCatalog {
             if (currentAppVersion == null) currentAppVersion = "";
             currentAppVersion = currentAppVersion.trim();
         } catch (Throwable t) { currentAppVersion = ""; }
-        if (!isValidVersion(currentAppVersion)) return null;
+        if (!isValidVersion(currentAppVersion)) return new AppUpdateCheck(null, false);
 
-        // 上游 v2.0.3：更新说明始终取配置内置 changelog，不再用 GitHub Release body
         CatalogMeta meta = syncedCatalogMeta != null
                 ? syncedCatalogMeta : loadCatalog(context.getApplicationContext()).meta;
         boolean catalogNewer = isValidVersion(meta.version)
@@ -389,28 +421,39 @@ public final class GameChannelCatalog {
         String catalogChangelog = catalogNewer && meta.changelog != null
                 ? meta.changelog.trim() : "";
 
+        boolean remoteReached = false;
         AppUpdateOffer releaseOffer = null;
-        try {
-            String raw = downloadRemoteJson(GITHUB_LATEST_RELEASE_ENDPOINT);
-            JSONObject root = new JSONObject(raw);
-            if (root.optBoolean("draft", false) || root.optBoolean("prerelease", false)) {
-                releaseOffer = null;
-            } else {
+        for (RemoteEndpoint endpoint : GITHUB_LATEST_RELEASE_ENDPOINTS) {
+            try {
+                JSONObject root = new JSONObject(downloadRemoteJson(endpoint));
                 String tag = root.optString("tag_name", "").trim();
-                if (isValidVersion(tag) && compareVersion(tag, currentAppVersion) > 0) {
-                    String htmlUrl = root.optString("html_url", "").trim();
-                    if (!htmlUrl.startsWith("https://github.com/")) htmlUrl = DEFAULT_GITHUB_RELEASES_URL;
-                    releaseOffer = new AppUpdateOffer(currentAppVersion, tag, catalogChangelog, htmlUrl);
+                if (tag.isEmpty()) {
+                    // 限流 / 反代错误页被包装成 JSON 等，换下一条线路
+                    continue;
                 }
+                remoteReached = true;
+                if (!root.optBoolean("draft", false) && !root.optBoolean("prerelease", false)) {
+                    if (isValidVersion(tag) && compareVersion(tag, currentAppVersion) > 0) {
+                        String htmlUrl = root.optString("html_url", "").trim();
+                        if (!htmlUrl.startsWith("https://github.com/")) htmlUrl = DEFAULT_GITHUB_RELEASES_URL;
+                        String body = root.optString("body", "").trim();
+                        if (body.length() > 6000) body = body.substring(0, 6000) + "…";
+                        String changelog = body.isEmpty() ? catalogChangelog : body;
+                        releaseOffer = new AppUpdateOffer(currentAppVersion, tag, changelog, htmlUrl);
+                    }
+                }
+                break; // 任一线路成功返回 GitHub 数据即可（即使当前已是最新）
+            } catch (Throwable ignored) {
+                // 当前线路超时 / 被拦截，继续尝试下一线路
             }
-        } catch (Throwable ignored) {}
-        if (releaseOffer != null) return releaseOffer;
+        }
+        if (releaseOffer != null) return new AppUpdateCheck(releaseOffer, true);
 
         if (catalogNewer) {
-            return new AppUpdateOffer(currentAppVersion, meta.version, catalogChangelog,
-                    DEFAULT_GITHUB_RELEASES_URL);
+            return new AppUpdateCheck(new AppUpdateOffer(currentAppVersion, meta.version,
+                    catalogChangelog, DEFAULT_GITHUB_RELEASES_URL), remoteReached);
         }
-        return null;
+        return new AppUpdateCheck(null, remoteReached);
     }
 
     private static String downloadRemoteJson(RemoteEndpoint endpoint) throws IOException {

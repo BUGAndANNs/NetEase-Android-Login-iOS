@@ -1,6 +1,44 @@
 # 版本记录
 
-> 当前版本 **v7.3**（versionCode 60，2026-12-16）。上游对齐基线：`Naptila/netease-ios` **v2.0.3** 及其后提交 `55108f6`（清理渠道目录冗余 `name` 字段）。
+> 当前版本 **v7.9**（versionCode 66，2026-12-16）。上游对齐基线：`Naptila/netease-ios` **v2.0.3** 及其后提交 `55108f6`（清理渠道目录冗余 `name` 字段）。
+
+## v7.9（2026-12-16，versionCode 66）
+
+- 「发现新版本」弹窗底部备用入口调整：去掉镜像打开与复制链接，改为「网络不佳？跳转QQ群下载 · 跳转QQ频道下载」，分别跳转 QQ 群 `https://qm.qq.com/q/BQLKJtgX7M` 与 QQ 频道 `https://pd.qq.com/s/fz4iw2o5c`；更新检测的多线路回退保持不变。
+
+## v7.8（2026-12-16，versionCode 65）
+
+- 更新检测适配网络较差 / GitHub 访问受限的环境：
+  - 更新检测改为多线路回退：GitHub 官方 API → `gh-proxy.com` → `ghfast.top`，每条线路设置较短超时；任一线路成功即采用，限流 / 错误页自动尝试下一线路。
+  - 「发现新版本」弹窗底部新增「网络不佳？」备用入口：「镜像打开」（通过 gh-proxy 访问 Release 页）与「复制链接」；浏览器打开失败时也会自动复制链接。
+  - 手动检查遇到网络失败提示检查网络后重试。
+
+## v7.7（2026-12-16，versionCode 64）
+
+- 对齐上游加入**应用更新检测**：
+  - 启动时后台静默查询本仓库 GitHub 最新 Release，发现高于当前版本的 `tag_name` 时弹出「发现新版本」弹窗（当前版本 / 最新版本 / Release 更新说明 /「稍后再说」「前往 GitHub」）。
+  - 「模块 / 版本」页新增「版本与更新」卡片与「检查更新」按钮：手动检测并提示「当前已是最新版本」或「网络异常」。
+  - 检测地址改为本仓库 `BUGAndANNs/NetEase-Android-Login-iOS` 的 Release 接口（上游地址版本号体系不同），更新说明优先取 Release body，失败时回退渠道目录版本与其 changelog。
+  - 弹窗使用平台 `Dialog` + 现有主题色板绘制，支持滚动更新记录，不引入 Material / AndroidX 依赖。
+
+## v7.6（2026-12-16，versionCode 63）
+
+- 渠道服多账号列表与 VIVO / OPPO 小号切换 chip 由纯白改为淡蓝玻璃底 + 淡蓝描边（当前账号仍使用渠道品牌色淡染），与整体浅蓝 / 深色主题 UI 统一，适配浅色与深色模式。
+
+## v7.5（2026-12-16，versionCode 62）
+
+- 渠道服新增**多账号模式**（不限渠道，可无限登录账号）：
+  - `ChannelStore` 由单槽扩展为账号列表：`cred_list_<gameKey>_<channelId>` 保存全部账号凭据、`cred_active_<gameKey>_<channelId>` 记录当前生效账号，旧单槽 `cred_<gameKey>_<channelId>` 保留为当前账号镜像并自动迁移历史数据。
+  - 按渠道稳定标识合并账号（4399 / B站 `uid`、华为 / 荣耀 `userId`、VIVO `openId`、OPPO `ssoid`、应用宝 `openid`、九游 `accountId`）：同账号续期 / 小号切换只更新原条目，新账号才追加，并自动设为当前生效。
+  - 4399 多账号回调仅在 `uid` 相同时沿用旧 token，避免新账号串用其它账号凭据。
+  - 渠道详情条改为账号列表：每行显示「账号N：昵称」，当前生效账号带绿色「当前生效」标签，其余显示「点击切换」；行内提供「重新登录」「清除凭据」按钮，底部提供「＋ 登录新账号」。点击非当前账号行即切换生效账号；删除当前账号自动切到剩余账号，删光则回退安卓官服。
+  - 渠道卡片多账号时状态显示「N 个账号」。
+
+## v7.4（2026-12-16，versionCode 61）
+
+- 返回本工具时自动检测目标游戏是否已退出并停止本地代理：
+  - 新增 `proxy/GameProcessProbe`（`ActivityManager.getRunningAppProcesses` + `/proc` 兜底，三态 `RUNNING / NOT_RUNNING / UNKNOWN`，只认主进程，受限环境返回 `UNKNOWN` 时不自动停止）。
+  - `ProxyFragment`（`syncSharedGame`）与 `ProxyActivity.onResume` 在代理运行中且游戏主进程确认退出时调用 `MpayProxyService.stopProxy()`，复位状态与按钮并在横幅提示。
 
 ## v7.3（2026-12-16，versionCode 60）
 

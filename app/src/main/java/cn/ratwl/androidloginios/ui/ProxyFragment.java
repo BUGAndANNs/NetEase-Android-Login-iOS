@@ -50,6 +50,7 @@ import cn.ratwl.androidloginios.R;
 import cn.ratwl.androidloginios.bridge.GameSpec;
 import cn.ratwl.androidloginios.bridge.GameTarget;
 import cn.ratwl.androidloginios.bridge.InstalledApp;
+import cn.ratwl.androidloginios.channel.ChannelModels.ChannelAccountEntry;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelAccountSummary;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelAuthKind;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelConfig;
@@ -67,6 +68,7 @@ import cn.ratwl.androidloginios.channel.provider.VivoChannelProvider;
 import cn.ratwl.androidloginios.proxy.AppManifestInspector;
 import cn.ratwl.androidloginios.proxy.AppManifestInspector.GameProxyInspection;
 import cn.ratwl.androidloginios.proxy.DeepLinkLauncher;
+import cn.ratwl.androidloginios.proxy.GameProcessProbe;
 import cn.ratwl.androidloginios.proxy.MpayProxyService;
 import cn.ratwl.androidloginios.proxy.ProxyLog;
 import cn.ratwl.androidloginios.proxy.ProxyModes;
@@ -198,6 +200,7 @@ public class ProxyFragment extends android.app.Fragment {
         if (p == null || getActivity() == null) {
             return;
         }
+        reconcileProxyWithRunningGame();
         InstalledApp app = (getActivity() instanceof MainActivity)
                 ? ((MainActivity) getActivity()).currentGame() : null;
         String newPkg = app == null ? null : app.packageName();
@@ -227,6 +230,34 @@ public class ProxyFragment extends android.app.Fragment {
     /** 供宿主共用游戏卡判断：当前游戏是否正在检测深链 / 渠道。 */
     public boolean isInspecting() {
         return inspecting && viewReady;
+    }
+
+    /**
+     * 回到本工具时核对目标游戏是否仍在运行：确认已退出则自动停止本地代理并复位为未启动，
+     * 避免划掉游戏后界面仍停留在「冷启并进入游戏 / 停止」的运行态。
+     * 无法判断（系统限制进程列表访问）时保持原状，不做误停。
+     */
+    private void reconcileProxyWithRunningGame() {
+        if (p == null || getActivity() == null) {
+            return;
+        }
+        ProxyRuntimeState state = MpayProxyService.getRuntimeState();
+        if (state == null || !state.running) {
+            return;
+        }
+        ActiveProxyTarget target = state.target;
+        String pkg = target != null && target.packageName != null && !target.packageName.isEmpty()
+                ? target.packageName : (current != null ? current.packageName() : null);
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        GameProcessProbe.Result result = GameProcessProbe.probe(getActivity(), pkg);
+        ProxyLog.add("目标游戏存活检测(" + pkg + "): " + result);
+        if (result == GameProcessProbe.Result.NOT_RUNNING) {
+            MpayProxyService.stopProxy(getActivity());
+            renderStatus();
+            showMessage("检测到目标游戏已退出，已自动停止本地代理。", StatusTone.NEUTRAL);
+        }
     }
 
     /** 供宿主共用游戏卡判断：当前游戏是否已检测到可用深链。 */
@@ -725,7 +756,10 @@ public class ProxyFragment extends android.app.Fragment {
         col.addView(UiKit.spacer(ctx, 2));
 
         String nick = summary == null || summary.nick == null ? "" : summary.nick.trim();
-        String statusText = logged ? (nick.isEmpty() ? "已登录" : nick) : "未登录";
+        int accountCount = summary == null || summary.accounts == null ? 0 : summary.accounts.size();
+        String statusText = logged
+                ? (accountCount > 1 ? accountCount + " 个账号" : (nick.isEmpty() ? "已登录" : nick))
+                : "未登录";
         TextView status = UiKit.text(ctx, statusText, 10.5f, logged ? p.success : p.textDim, false);
         status.setGravity(Gravity.CENTER);
         status.setSingleLine(true);
@@ -787,7 +821,6 @@ public class ProxyFragment extends android.app.Fragment {
         final boolean active = proxyMode.isChannel()
                 && ((ProxyTargetMode.Channel) proxyMode).channelType == ch;
         final int accent = brandAccent(ch);
-        final String nick = summary == null || summary.nick == null ? "" : summary.nick.trim();
 
         LinearLayout bar = UiKit.column(ctx);
         bar.setBackground(UiKit.stroked(ctx, p.cardAlt,
@@ -802,16 +835,9 @@ public class ProxyFragment extends android.app.Fragment {
 
         LinearLayout titleRow = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
         titleRow.addView(UiKit.text(ctx, ch.displayName, 13.5f, p.text, true));
-        if (active && logged) {
-            TextView activeChip = UiKit.chip(ctx, "当前生效", p.success, p.successBg);
-            LinearLayout.LayoutParams chipLp = UiKit.wrapWrap();
-            chipLp.leftMargin = UiKit.dp(ctx, 6);
-            titleRow.addView(activeChip, chipLp);
-        }
         info.addView(titleRow, UiKit.matchWrap());
 
-        String desc = logged ? "账号：" + (nick.isEmpty() ? "已登录" : nick) : ch.description;
-        TextView descView = UiKit.text(ctx, desc, 11f, p.textDim, false);
+        TextView descView = UiKit.text(ctx, ch.description, 11f, p.textDim, false);
         descView.setMaxLines(2);
         descView.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(descView, UiKit.matchWrap());
@@ -831,7 +857,9 @@ public class ProxyFragment extends android.app.Fragment {
                         10.5f, currentSub ? Color.WHITE : p.text, true);
                 subChip.setBackground(currentSub
                         ? UiKit.solid(ctx, accent, 8f)
-                        : UiKit.stroked(ctx, p.card, p.outline, 8f, 1f));
+                        : UiKit.stroked(ctx,
+                        colorWithAlpha(p.primary, p.dark ? 0x1F : 0x0F),
+                        colorWithAlpha(p.primary, p.dark ? 0x40 : 0x24), 8f, 1f));
                 subChip.setPadding(UiKit.dp(ctx, 9), UiKit.dp(ctx, 5),
                         UiKit.dp(ctx, 9), UiKit.dp(ctx, 5));
                 subChip.setOnClickListener(v -> selectSubAccount(ch, sub.id));
@@ -844,21 +872,86 @@ public class ProxyFragment extends android.app.Fragment {
             bar.addView(hs, UiKit.matchWrap());
         }
 
-        // 操作按钮：启用此渠道（已登未启用时）/ 重新登录|立即登录 / 清除凭据（两个独立按钮）
-        bar.addView(UiKit.spacer(ctx, 9));
-        LinearLayout actions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
-        if (logged && !active) {
-            addActionButton(actions, "启用此渠道", p.primary, p.onPrimary, true,
-                    v -> selectProxyMode(new ProxyTargetMode.Channel(ch)));
+        // 多账号列表模式：登录一个账号后展示可切换的账号列表
+        final List<ChannelAccountEntry> savedAccounts = summary == null || summary.accounts == null
+                ? new ArrayList<ChannelAccountEntry>() : summary.accounts;
+        if (logged && !savedAccounts.isEmpty()) {
+            bar.addView(UiKit.spacer(ctx, 10));
+            for (int i = 0; i < savedAccounts.size(); i++) {
+                final ChannelAccountEntry entry = savedAccounts.get(i);
+                final boolean current = entry.key != null && entry.key.equals(summary.activeKey);
+                final String displayName = entry.nick == null || entry.nick.trim().isEmpty()
+                        ? (entry.uid == null || entry.uid.trim().isEmpty() ? "已登录" : entry.uid) : entry.nick.trim();
+
+                // 与整体浅蓝底色协调：非当前账号用淡蓝玻璃底而非纯白，当前账号用渠道品牌色淡染
+                int rowFill = current
+                        ? colorWithAlpha(accent, p.dark ? 0x2E : 0x14)
+                        : colorWithAlpha(p.primary, p.dark ? 0x1F : 0x0F);
+                int rowStroke = current
+                        ? colorWithAlpha(accent, 0xA6)
+                        : colorWithAlpha(p.primary, p.dark ? 0x40 : 0x24);
+                LinearLayout item = UiKit.column(ctx);
+                item.setBackground(UiKit.stroked(ctx, rowFill, rowStroke, 12f, current ? 1.5f : 1f));
+                int itemPadH = UiKit.dp(ctx, 11);
+                int itemPadV = UiKit.dp(ctx, 9);
+                item.setPadding(itemPadH, itemPadV, itemPadH, itemPadV);
+                if (!current) {
+                    item.setClickable(true);
+                    item.setOnClickListener(v -> switchChannelAccount(ch, entry.key));
+                }
+
+                LinearLayout topRow = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+                TextView label = UiKit.text(ctx, "账号" + (i + 1) + "：" + displayName,
+                        12.5f, current ? accent : p.text, true);
+                label.setSingleLine(true);
+                label.setEllipsize(TextUtils.TruncateAt.END);
+                topRow.addView(label, UiKit.weightedWrap(1f));
+                if (current) {
+                    TextView chip = UiKit.chip(ctx, "当前生效", p.success, p.successBg);
+                    LinearLayout.LayoutParams chipLp = UiKit.wrapWrap();
+                    chipLp.leftMargin = UiKit.dp(ctx, 6);
+                    topRow.addView(chip, chipLp);
+                } else {
+                    TextView switchHint = UiKit.text(ctx, "点击切换", 10f, p.primary, false);
+                    LinearLayout.LayoutParams hintLp = UiKit.wrapWrap();
+                    hintLp.leftMargin = UiKit.dp(ctx, 6);
+                    topRow.addView(switchHint, hintLp);
+                }
+                item.addView(topRow, UiKit.matchWrap());
+
+                LinearLayout itemActions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+                itemActions.setPadding(0, UiKit.dp(ctx, 7), 0, 0);
+                addActionButton(itemActions, "重新登录", p.primaryContainer, p.onPrimaryContainer, true,
+                        v -> startChannelLogin(ch));
+                addActionButton(itemActions, "清除凭据", Color.TRANSPARENT, p.error, false,
+                        v -> removeChannelAccount(ch, entry.key, displayName));
+                item.addView(itemActions, UiKit.matchWrap());
+
+                bar.addView(item, UiKit.matchWrap());
+                if (i < savedAccounts.size() - 1) {
+                    bar.addView(UiKit.spacer(ctx, 6));
+                }
+            }
         }
-        addActionButton(actions, logged ? "重新登录" : "立即登录",
-                p.primaryContainer, p.onPrimaryContainer, true,
-                v -> startChannelLogin(ch));
-        if (logged) {
-            addActionButton(actions, "清除凭据", Color.TRANSPARENT, p.error, false,
-                    v -> clearChannelCredential(ch));
+
+        // 操作按钮：未登录→立即登录；已登录→启用此渠道（未启用时）+ 登录新账号
+        if (!logged) {
+            bar.addView(UiKit.spacer(ctx, 9));
+            LinearLayout actions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+            addActionButton(actions, "立即登录", p.primaryContainer, p.onPrimaryContainer, true,
+                    v -> startChannelLogin(ch));
+            bar.addView(actions, UiKit.matchWrap());
+        } else {
+            bar.addView(UiKit.spacer(ctx, 9));
+            LinearLayout actions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+            if (!active) {
+                addActionButton(actions, "启用此渠道", p.primary, p.onPrimary, true,
+                        v -> selectProxyMode(new ProxyTargetMode.Channel(ch)));
+            }
+            addActionButton(actions, "＋ 登录新账号", p.primaryContainer, p.onPrimaryContainer, true,
+                    v -> startChannelLogin(ch));
+            bar.addView(actions, UiKit.matchWrap());
         }
-        bar.addView(actions, UiKit.matchWrap());
         return bar;
     }
 
@@ -881,10 +974,9 @@ public class ProxyFragment extends android.app.Fragment {
         parent.addView(button, lp);
     }
 
-    /** 清除渠道凭据；若当前模式正是该渠道则回退到安卓官服。 */
-    private void clearChannelCredential(ChannelType ch) {
+    private String resolveCurrentGameKey() {
         if (current == null) {
-            return;
+            return null;
         }
         String gameKey = currentGameKey;
         if (gameKey == null || gameKey.isEmpty()) {
@@ -892,8 +984,46 @@ public class ProxyFragment extends android.app.Fragment {
                     current.packageName(), inspection == null ? null : inspection.detectedGameId);
             currentGameKey = gameKey;
         }
-        ChannelStore.clearCred(getActivity(), gameKey, ch);
-        if (proxyMode.isChannel() && ((ProxyTargetMode.Channel) proxyMode).channelType == ch) {
+        return gameKey;
+    }
+
+    /** 多账号模式：切换当前生效账号（点击账号条）。 */
+    private void switchChannelAccount(final ChannelType ch, final String accountKey) {
+        if (current == null || accountKey == null) {
+            return;
+        }
+        String gameKey = resolveCurrentGameKey();
+        if (gameKey == null || gameKey.isEmpty()) {
+            return;
+        }
+        if (!ChannelStore.setActiveAccount(getActivity(), gameKey, ch, accountKey)) {
+            showMessage("切换账号失败，请重新选择该账号。", StatusTone.WARNING);
+            return;
+        }
+        refreshAccountStatus();
+        renderModes();
+        renderStatus();
+        ActiveProxyTarget target = buildActiveProxyTarget();
+        if (target != null) {
+            MpayProxyService.updateTargetIfRunning(getActivity(), target);
+        }
+        ChannelAccountSummary summary = accounts.get(ch);
+        String nick = summary == null || summary.nick == null ? "" : summary.nick.trim();
+        showMessage("已切换为 " + ch.shortName + " 账号「" + (nick.isEmpty() ? "已登录" : nick)
+                + "」；重进游戏或重新扫码登录后生效。", StatusTone.SUCCESS);
+    }
+
+    /** 多账号模式：清除单个账号；若已无剩余账号且当前模式正是该渠道则回退到安卓官服。 */
+    private void removeChannelAccount(ChannelType ch, String accountKey, String displayName) {
+        if (current == null) {
+            return;
+        }
+        String gameKey = resolveCurrentGameKey();
+        if (gameKey == null || gameKey.isEmpty()) {
+            return;
+        }
+        boolean remaining = ChannelStore.removeAccount(getActivity(), gameKey, ch, accountKey);
+        if (!remaining && proxyMode.isChannel() && ((ProxyTargetMode.Channel) proxyMode).channelType == ch) {
             proxyMode = ProxyTargetMode.OFFICIAL_ANDROID;
             prefs.edit().putString(PREFIX_MODE + current.packageName(), proxyMode.id()).apply();
         }
@@ -904,7 +1034,12 @@ public class ProxyFragment extends android.app.Fragment {
         if (target != null) {
             MpayProxyService.updateTargetIfRunning(getActivity(), target);
         }
-        showMessage("已清除「" + ch.displayName + "」登录凭据。", StatusTone.NEUTRAL);
+        if (remaining) {
+            showMessage("已删除 " + ch.shortName + " 账号「" + displayName + "」，其余账号仍保留。",
+                    StatusTone.NEUTRAL);
+        } else {
+            showMessage("已清除「" + ch.displayName + "」登录凭据。", StatusTone.NEUTRAL);
+        }
     }
 
     /** 切换 VIVO / OPPO 小号（对齐上游）。 */

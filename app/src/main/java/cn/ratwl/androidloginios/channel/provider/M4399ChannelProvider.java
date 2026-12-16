@@ -122,9 +122,11 @@ public final class M4399ChannelProvider {
             throw new IllegalStateException("4399 回调换取凭据失败 (code=" + code + ")");
         }
         JSONObject r = data.getJSONObject("result");
-        JSONObject prev = ChannelStore.loadCredJson(context, gameKey, ChannelType.M4399);
         String uid = r.optString("uid", "");
         String nick = blankTo(blankTo(r.optString("nick", ""), r.optString("username", "")), uid);
+        // 多账号模式：仅同一账号重新登录时才沿用旧凭据里的 token，避免把别的账号 token 串过来
+        JSONObject prev = ChannelStore.loadCredJson(context, gameKey, ChannelType.M4399);
+        if (prev != null && !uid.equals(prev.optString("uid", ""))) prev = null;
         JSONObject dev = ensureDevice(context, gameKey, config, uid);
         JSONObject cred = new JSONObject();
         cred.put("uid", uid);

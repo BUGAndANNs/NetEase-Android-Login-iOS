@@ -257,6 +257,21 @@ public final class ChannelModels {
         }
     }
 
+    /** 多账号模式下的单个已保存渠道账号条目。 */
+    public static final class ChannelAccountEntry {
+        public final String key;
+        public final String nick;
+        public final String uid;
+        public final long updatedAt;
+
+        public ChannelAccountEntry(String key, String nick, String uid, long updatedAt) {
+            this.key = key;
+            this.nick = nick;
+            this.uid = uid;
+            this.updatedAt = updatedAt;
+        }
+    }
+
     public static final class ChannelAccountSummary {
         public final ChannelType channel;
         public final boolean loggedIn;
@@ -265,6 +280,9 @@ public final class ChannelModels {
         public final long updatedAt;
         public final List<ChannelSubAccount> subAccounts;
         public final String selectedSubId;
+        /** 该渠道已保存的全部账号（多账号模式）；首个/activeKey 指向当前生效账号。 */
+        public final List<ChannelAccountEntry> accounts;
+        public final String activeKey;
 
         public ChannelAccountSummary(ChannelType channel, boolean loggedIn) {
             this(channel, loggedIn, "", "", 0L, Collections.<ChannelSubAccount>emptyList(), "");
@@ -272,6 +290,13 @@ public final class ChannelModels {
 
         public ChannelAccountSummary(ChannelType channel, boolean loggedIn, String nick, String uid,
                                       long updatedAt, List<ChannelSubAccount> subAccounts, String selectedSubId) {
+            this(channel, loggedIn, nick, uid, updatedAt, subAccounts, selectedSubId,
+                    Collections.<ChannelAccountEntry>emptyList(), "");
+        }
+
+        public ChannelAccountSummary(ChannelType channel, boolean loggedIn, String nick, String uid,
+                                      long updatedAt, List<ChannelSubAccount> subAccounts, String selectedSubId,
+                                      List<ChannelAccountEntry> accounts, String activeKey) {
             this.channel = channel;
             this.loggedIn = loggedIn;
             this.nick = nick;
@@ -279,6 +304,8 @@ public final class ChannelModels {
             this.updatedAt = updatedAt;
             this.subAccounts = subAccounts;
             this.selectedSubId = selectedSubId;
+            this.accounts = accounts;
+            this.activeKey = activeKey;
         }
     }
 

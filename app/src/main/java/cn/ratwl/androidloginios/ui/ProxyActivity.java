@@ -59,6 +59,7 @@ import cn.ratwl.androidloginios.channel.ui.ChannelWebLoginActivity;
 import cn.ratwl.androidloginios.proxy.AppManifestInspector;
 import cn.ratwl.androidloginios.proxy.AppManifestInspector.GameProxyInspection;
 import cn.ratwl.androidloginios.proxy.DeepLinkLauncher;
+import cn.ratwl.androidloginios.proxy.GameProcessProbe;
 import cn.ratwl.androidloginios.proxy.MpayProxyService;
 import cn.ratwl.androidloginios.proxy.ProxyLog;
 import cn.ratwl.androidloginios.proxy.ProxyModes;
@@ -149,10 +150,32 @@ public class ProxyActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        reconcileProxyWithRunningGame();
         refreshAccountStatus();
         renderModes();
         renderStatus();
         renderLogs();
+    }
+
+    /** 回到本页时核对目标游戏是否仍在运行；确认已退出则自动停止代理，避免状态残留「运行中」。 */
+    private void reconcileProxyWithRunningGame() {
+        ProxyRuntimeState state = MpayProxyService.getRuntimeState();
+        if (state == null || !state.running) {
+            return;
+        }
+        ActiveProxyTarget target = state.target;
+        String pkg = target != null && target.packageName != null && !target.packageName.isEmpty()
+                ? target.packageName : (current != null ? current.packageName() : null);
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        GameProcessProbe.Result result = GameProcessProbe.probe(this, pkg);
+        ProxyLog.add("目标游戏存活检测(" + pkg + "): " + result);
+        if (result == GameProcessProbe.Result.NOT_RUNNING) {
+            MpayProxyService.stopProxy(this);
+            renderStatus();
+            showMessage("检测到目标游戏已退出，已自动停止本地代理。", StatusTone.NEUTRAL);
+        }
     }
 
     @Override

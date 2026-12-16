@@ -1,6 +1,7 @@
 package cn.ratwl.androidloginios.ui;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -8,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -17,6 +19,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -35,6 +38,7 @@ import cn.ratwl.androidloginios.bridge.GameSpec;
 import cn.ratwl.androidloginios.bridge.GameTarget;
 import cn.ratwl.androidloginios.bridge.InstalledApp;
 import cn.ratwl.androidloginios.bridge.MpayBridgeSession;
+import cn.ratwl.androidloginios.channel.GameChannelCatalog;
 import cn.ratwl.androidloginios.bridge.SeedStorage;
 import cn.ratwl.androidloginios.bridge.SeedTransportMode;
 import cn.ratwl.androidloginios.core.DeviceEnv;
@@ -52,6 +56,8 @@ import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 public class MainActivity extends Activity {
 
     private static final int REQ_DIRECTORY = 0x51;
+    private static final String QQ_GROUP_URL = "https://qm.qq.com/q/BQLKJtgX7M";
+    private static final String QQ_CHANNEL_URL = "https://pd.qq.com/s/fz4iw2o5c";
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -100,6 +106,8 @@ public class MainActivity extends Activity {
     private TextView prepareButton;
     private LinearLayout scopeBox;
     private LinearLayout versionBox;
+    private TextView checkUpdateButton;
+    private boolean checkingUpdate;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -120,6 +128,7 @@ public class MainActivity extends Activity {
         refreshState(true);
         renderAll();
         loadInstalledApps();
+        checkForAppUpdate(false);
     }
 
     private void restoreDirectoryState(Bundle savedInstanceState) {
@@ -940,6 +949,32 @@ public class MainActivity extends Activity {
         versionBox.removeAllViews();
         int pad = UiKit.dp(this, 16);
 
+        // 版本与更新
+        LinearLayout updateCard = UiKit.card(this, p, 22f);
+        updateCard.setPadding(pad, pad, pad, pad);
+        LinearLayout updateHead = UiKit.row(this, Gravity.CENTER_VERTICAL);
+        updateHead.addView(UiKit.text(this, "版本与更新", 15f, p.text, true),
+                UiKit.weightedWrap(1f));
+        updateHead.addView(UiKit.chip(this,
+                "当前 " + GameChannelCatalog.formatVersionLabel(ModuleInfo.versionName(this)),
+                p.primary, p.primaryContainer));
+        updateCard.addView(updateHead, UiKit.matchWrap());
+        updateCard.addView(UiKit.spacer(this, 4));
+        updateCard.addView(UiKit.text(this,
+                "启动时自动检测，也可手动从 GitHub Release 检查新版本与更新记录。",
+                11.5f, p.textDim, false), UiKit.matchWrap());
+        updateCard.addView(UiKit.spacer(this, 10));
+        checkUpdateButton = UiKit.text(this, "检查更新", 12.5f, p.onPrimaryContainer, true);
+        checkUpdateButton.setGravity(Gravity.CENTER);
+        checkUpdateButton.setBackground(UiKit.solid(this, p.primaryContainer, 12f));
+        checkUpdateButton.setPadding(UiKit.dp(this, 10), UiKit.dp(this, 10),
+                UiKit.dp(this, 10), UiKit.dp(this, 10));
+        checkUpdateButton.setOnClickListener(v -> checkForAppUpdate(true));
+        updateCard.addView(checkUpdateButton, UiKit.matchWrap());
+        applyCheckUpdateButtonState();
+        versionBox.addView(updateCard, UiKit.matchWrap());
+        versionBox.addView(UiKit.spacer(this, 12));
+
         // 使用说明
         DeviceEnv.Mode mode = DeviceEnv.mode(this);
         LinearLayout help = UiKit.card(this, p, 22f);
@@ -983,6 +1018,189 @@ public class MainActivity extends Activity {
         });
         help.addView(account);
         versionBox.addView(help, UiKit.matchWrap());
+    }
+
+    private void applyCheckUpdateButtonState() {
+        if (checkUpdateButton == null) {
+            return;
+        }
+        checkUpdateButton.setText(checkingUpdate ? "正在检查更新…" : "检查更新");
+        checkUpdateButton.setEnabled(!checkingUpdate);
+        checkUpdateButton.setAlpha(checkingUpdate ? 0.6f : 1f);
+    }
+
+    /** 启动时静默检测更新；手动检测时给出「已是最新 / 网络异常」反馈。 */
+    private void checkForAppUpdate(final boolean manual) {
+        if (checkingUpdate) {
+            if (manual) {
+                toast("正在检查更新…");
+            }
+            return;
+        }
+        checkingUpdate = true;
+        applyCheckUpdateButtonState();
+        if (manual) {
+            toast("正在检查更新…");
+        }
+        new Thread(() -> {
+            final GameChannelCatalog.AppUpdateCheck result;
+            try {
+                result = GameChannelCatalog.checkAppUpdateDetailed(
+                        getApplicationContext(),
+                        GameChannelCatalog.currentMeta(getApplicationContext()));
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    checkingUpdate = false;
+                    applyCheckUpdateButtonState();
+                    if (manual) {
+                        toast("网络异常，暂时无法检查更新，请检查网络后重试。");
+                    }
+                });
+                return;
+            }
+            runOnUiThread(() -> {
+                checkingUpdate = false;
+                applyCheckUpdateButtonState();
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (result.offer != null) {
+                    showUpdateDialog(result.offer);
+                } else if (manual) {
+                    if (result.remoteReached) {
+                        toast("当前已是最新版本（"
+                                + GameChannelCatalog.formatVersionLabel(ModuleInfo.versionName(this))
+                                + "）。");
+                    } else {
+                        toast("网络异常，暂时无法检查更新，请检查网络后重试。");
+                    }
+                }
+            });
+        }, "app-update-check").start();
+    }
+
+    private void showUpdateDialog(final GameChannelCatalog.AppUpdateOffer offer) {
+        if (offer == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout root = UiKit.column(this);
+        root.setBackground(UiKit.stroked(this, p.card, p.outline, 22f, 1f));
+        int pad = UiKit.dp(this, 18);
+        root.setPadding(pad, pad, pad, UiKit.dp(this, 14));
+
+        LinearLayout titleRow = UiKit.row(this, Gravity.CENTER_VERTICAL);
+        titleRow.addView(UiKit.text(this, "发现新版本", 17f, p.text, true),
+                UiKit.weightedWrap(1f));
+        titleRow.addView(UiKit.chip(this,
+                "最新 " + GameChannelCatalog.formatVersionLabel(offer.latestVersion),
+                p.primary, p.primaryContainer));
+        root.addView(titleRow, UiKit.matchWrap());
+
+        root.addView(UiKit.spacer(this, 6));
+        root.addView(UiKit.text(this,
+                "当前版本 " + GameChannelCatalog.formatVersionLabel(offer.currentVersion)
+                        + "  →  最新版本 "
+                        + GameChannelCatalog.formatVersionLabel(offer.latestVersion),
+                12f, p.textDim, false), UiKit.matchWrap());
+
+        String changelog = offer.changelog == null ? "" : offer.changelog.trim();
+        if (!changelog.isEmpty()) {
+            root.addView(UiKit.spacer(this, 10));
+            ScrollView changelogScroll = new ScrollView(this);
+            changelogScroll.setVerticalScrollBarEnabled(false);
+            changelogScroll.setBackground(UiKit.stroked(this, p.cardAlt, p.outline, 14f, 1f));
+            TextView body = UiKit.text(this, changelog, 12f, p.text, false);
+            int bodyPad = UiKit.dp(this, 12);
+            body.setPadding(bodyPad, bodyPad, bodyPad, bodyPad);
+            body.setLineSpacing(UiKit.dp(this, 2), 1f);
+            changelogScroll.addView(body, new ScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            changelogScroll.post(() -> changelogScroll.scrollTo(0, 0));
+            int approxLines = 0;
+            for (String line : changelog.split("\n", -1)) {
+                approxLines += Math.max(1, (int) Math.ceil(line.length() / 22.0));
+            }
+            int heightDp = Math.min(210, Math.max(64, approxLines * 18 + 26));
+            root.addView(changelogScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, heightDp)));
+        }
+
+        root.addView(UiKit.spacer(this, 14));
+
+        LinearLayout actions = UiKit.row(this, Gravity.CENTER_VERTICAL);
+        TextView later = UiKit.text(this, "稍后再说", 13f, p.textDim, true);
+        later.setGravity(Gravity.CENTER);
+        later.setPadding(UiKit.dp(this, 10), UiKit.dp(this, 10),
+                UiKit.dp(this, 10), UiKit.dp(this, 10));
+        later.setBackground(UiKit.stroked(this, p.cardAlt, p.outline, 12f, 1f));
+        later.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams laterLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        laterLp.rightMargin = UiKit.dp(this, 8);
+        actions.addView(later, laterLp);
+
+        TextView go = UiKit.text(this, "前往 GitHub", 13f, p.onPrimary, true);
+        go.setGravity(Gravity.CENTER);
+        go.setPadding(UiKit.dp(this, 10), UiKit.dp(this, 10),
+                UiKit.dp(this, 10), UiKit.dp(this, 10));
+        go.setBackground(UiKit.solid(this, p.primary, 12f));
+        go.setOnClickListener(v -> {
+            dialog.dismiss();
+            openExternalUrl(offer.releaseUrl);
+        });
+        actions.addView(go, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        root.addView(actions, UiKit.matchWrap());
+
+        // 网络不佳时的备用入口：跳转 QQ 群 / QQ 频道下载
+        root.addView(UiKit.spacer(this, 10));
+        LinearLayout fallbackRow = UiKit.row(this, Gravity.CENTER);
+        fallbackRow.setGravity(Gravity.CENTER);
+        fallbackRow.addView(UiKit.text(this, "网络不佳？", 11f, p.textDim, false));
+        TextView qqGroup = UiKit.text(this, "跳转QQ群下载", 11.5f, p.primary, true);
+        qqGroup.setPadding(UiKit.dp(this, 6), UiKit.dp(this, 4),
+                UiKit.dp(this, 6), UiKit.dp(this, 4));
+        qqGroup.setOnClickListener(v -> {
+            dialog.dismiss();
+            openExternalUrl(QQ_GROUP_URL);
+        });
+        fallbackRow.addView(qqGroup);
+        fallbackRow.addView(UiKit.text(this, "·", 11.5f, p.textDim, false));
+        TextView qqChannel = UiKit.text(this, "跳转QQ频道下载", 11.5f, p.primary, true);
+        qqChannel.setPadding(UiKit.dp(this, 6), UiKit.dp(this, 4),
+                UiKit.dp(this, 6), UiKit.dp(this, 4));
+        qqChannel.setOnClickListener(v -> {
+            dialog.dismiss();
+            openExternalUrl(QQ_CHANNEL_URL);
+        });
+        fallbackRow.addView(qqChannel);
+        root.addView(fallbackRow, UiKit.matchWrap());
+
+        dialog.setContentView(root);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(0x00000000));
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
+            window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+            window.setDimAmount(0.45f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        }
+    }
+
+    private void openExternalUrl(String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Throwable t) {
+            toast("无法打开链接，请手动访问：" + url);
+        }
     }
 
     private void renderVersionPanelQuiet() {
