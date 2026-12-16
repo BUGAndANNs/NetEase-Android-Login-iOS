@@ -2,14 +2,17 @@
 
 在 Android 设备上，用同一个网易账号登录网易官服游戏里的 **iOS 角色**。
 
-项目是**一个 APK、两种身份**：
+项目是**一个 APK、三种能力**：
 
 | 身份 | 作用 | 需要 root / XP 框架 |
 | --- | --- | --- |
 | **iOS 登录助手**（普通 App） | 借游戏自带的网页桥，写入一份"iOS 客户端"的 MPay 会话种子，让后续登录落到 iOS 角色 | 不需要 |
+| **渠道服 / 本地代理**（v6.0 新增，普通 App） | 本机回环代理 + 9 家第三方渠道登录（B站/华为/荣耀/OPPO/vivo/九游/4399/应用宝微信·QQ），实现官服跨端与渠道服扫码秒登 | 不需要 |
 | **Xposed 模块** | 把游戏伪装成 MuMu 模拟器，让官服 SDK 放出**平台选择**（Android / iOS / 鸿蒙 / PC） | 需要 |
 
-两条路径互相独立：`iOS 登录` 走本地回环桥，`模块` 走 Xposed 注入。你可以只用其中一个。
+三条路径互相独立：`iOS 登录` 走本地回环桥，`渠道服 / 本地代理` 走本机 MPay 代理 + 渠道登录，`模块` 走 Xposed 注入。你可以只用其中一个。
+
+> **当前版本 v7.3（2026-12-16）**：在 v6.0 完整移植上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios) 的**本地 MPay 代理 + 多渠道登录**内核（Kotlin → Java，UI 沿用本项目纯平台 View 风格）基础上，已同步上游 **v2.0.3**（含「记住账号」开关、9 家渠道扫码/网页/短信登录、渠道目录 49 款游戏与云端静默更新、旧版 MPay iOS 官服直登修复、《猫和老鼠》渠道配置、更新说明改用配置内置 changelog）。渠道登录协议为上游既有实现，是否可用取决于各厂商接口当前状态。完整版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 > 仅适配本人合法持有的账号，不修改游戏包体、不拦截账号密码与登录凭据。详见文末免责声明。
 >
@@ -22,16 +25,18 @@
 - [功能总览](#功能总览)
 - [演示视频](#演示视频)
 - [一、iOS 登录（无需框架）](#一ios-登录无需框架)
-- [二、Xposed 模块](#二xposed-模块)
-- [三、网易应用过滤与目标选择](#三网易应用过滤与目标选择)
-- [四、二合一架构是怎么做的](#四二合一架构是怎么做的)
-- [五、兼容性矩阵](#五兼容性矩阵)
-- [六、安装与使用](#六安装与使用)
-- [七、构建](#七构建)
-- [八、项目结构](#八项目结构)
-- [九、技术细节](#九技术细节)
-- [十、已知限制](#十已知限制)
+- [二、渠道服 / 本地代理（无需框架）](#二渠道服--本地代理无需框架)
+- [三、Xposed 模块](#三xposed-模块)
+- [四、网易应用过滤与目标选择](#四网易应用过滤与目标选择)
+- [五、二合一架构是怎么做的](#五二合一架构是怎么做的)
+- [六、兼容性矩阵](#六兼容性矩阵)
+- [七、安装与使用](#七安装与使用)
+- [八、构建](#八构建)
+- [九、项目结构](#九项目结构)
+- [十、技术细节](#十技术细节)
+- [十一、已知限制](#十一已知限制)
 - [致谢与许可](#致谢与许可)
+- [版本记录](CHANGELOG.md)
 
 ---
 
@@ -48,6 +53,14 @@
 - **两种写入通道**：标准缓存（`<包名>.widget_file_provider`）与 SAF 共享目录（`Android/media/<包名>`，给阴阳师这类没有缓存 Provider 的游戏）。
 - **网页桥活动自动探测**：不同 UniSDK 大版本的桥活动类名不一致，默认 `gmbridge5` 不存在时自动在包内挑选可用的 `*GMWebviewActivity`。
 - **不改包、不抓包、不需要证书**：全程只用游戏自己的导出组件与本地回环。
+
+### 渠道服 / 本地代理（App 侧）
+
+- **官服跨端**：本地回环代理把目标游戏流量转发到 `service.mkey.163.com`，按所选模式改写登录响应里的客户端平台字段（安卓 `1` / iOS `2`），可选「记住账号」保留官服账号。
+- **9 家渠道自动登录**：B 站、华为、荣耀、OPPO、vivo、九游、4399、应用宝（微信 / QQ）扫码、内置网页或短信验证码登录后，游戏内扫码由代理自动注入渠道凭据，无需真扫码。
+- **渠道账号管理**：三列品牌卡片网格、选中/登录两步交互、已登录渠道的「重新登录 / 清除凭据」独立按钮、vivo / OPPO 多小号切换。
+- **渠道目录**：内置 49 款游戏，支持云端静默同步与自定义配置；「记住账号」、旧版 MPay 兼容与目录更新日志展示均对齐上游 v2.0.3。
+- **详情与操作**：完整原理、渠道表与使用步骤见[第二章](#二渠道服--本地代理无需框架)。
 
 ### 演示视频
 
@@ -117,7 +130,7 @@ App 在本机 127.0.0.1 起一个一次性 HTTP 服务（随机端口 + 24 字�
 ### 使用步骤
 
 1. 打开目标游戏，用要切到 iOS 的网易账号**正常登录**，停在主界面。
-2. 回到本 App，选这个游戏（默认只显示网易应用，可关掉筛选）。
+2. 回到本 App，选这个游戏（选择器里有「只显示网易应用」开关，默认关闭并记住上次选择）。
 3. 一般游戏用「标准缓存」，阴阳师一类选「共享目录方式（SAF）」并授权一次 `Android/media`。
 4. 两个兼容开关默认都**关闭**：绝大多数游戏无需改动；「非空占位凭证」仅在准备后重登仍是安卓号时开启，「旧版组件记住标记」仅决战平安京等旧版游戏开启。
 5. 点「一键准备 iOS 登录」。
@@ -148,7 +161,74 @@ App 在本机 127.0.0.1 起一个一次性 HTTP 服务（随机端口 + 24 字�
 
 ---
 
-## 二、Xposed 模块
+## 二、渠道服 / 本地代理（无需框架）
+
+这是 v6.0 起新增的第三条能力，内核移植自上游 `Naptila/netease-ios`（已对齐 v2.0.3），UI 由本项目按纯平台 View 重写。**不需要 root / Xposed**，普通 App 即可使用。
+
+### 原理
+
+```text
+目标游戏（冷启）
+  └─ UniDeepLinkActivity 深链附加 CHANNEL_MAIN_HOST=http://127.0.0.1:18439 / ENABLE_IP_V6=0
+        └─ 本地前台服务 MpayProxyService（127.0.0.1:18439）
+              ├─ /config、/login_methods 改写：常驻扫码入口 + iOS 官服平台兼容
+              ├─ 登录/扫码兑换响应改写：pc_ext_info.src_client_type = 1(安卓) / 2(iOS)
+              ├─ 「记住账号」开启时写 is_from_ticket_login=true，否则移除
+              ├─ 渠道已登录时拦截 create_login / image / query / exchange_token → 免扫码注入渠道凭据
+              └─ 其余请求原样转发 https://service.mkey.163.com
+```
+
+- **只监听 `127.0.0.1`**，默认端口 `18439`（`MpayProxyService.DEFAULT_PORT`），不对外暴露；带 `/health` 探针。
+- 冷启通过游戏自带的 `UniDeepLinkActivity` 附加 `CHANNEL_MAIN_HOST` 指向本机代理，不修改游戏包、不改系统网络设置。
+- 代理目标切换立即生效（`updateTarget`），运行中切换「记住账号」也会同步给正在运行的代理。
+
+### 模式与「记住账号」
+
+| 模式 | 作用 |
+| --- | --- |
+| 安卓官服（官方） | 按安卓客户端转发；响应 `pc_ext_info.src_client_type=1` |
+| iOS 官服 | 按 iOS 客户端转发；`src_client_type=2`，并启用旧版 MPay 的 `ad_platform_list` / `force_use_platform=2` 兼容（v2.0.3） |
+| 9 家第三方渠道 | 使用渠道账号登录，并在游戏扫码兑换时自动注入渠道官服会话 |
+
+- **记住账号**（默认关，键 `proxy_qr_persist`，仅官服模式显示）：开启后扫码兑换时写入 `pc_ext_info.is_from_ticket_login=true` 保留官服账号；关闭则移除该字段。`is_remember` 始终 `false`（对齐上游 v2.0.2）。
+- `/config` 改写（`MpayProxyServer.patchConfig`）：`expire_time=0`、`qrcode_login_allow_third_party_channel=true`；`modules["login.qrcode"]` 与 `modules.login.qrcode` 打开 `enabled/allow_mobile/allow_third_party_channel/allow_scan_mobile_qrcode` 并清除 `only_allow_ios_scan`，缺失时自动创建。
+- `/login_methods` 改写：把 `type=17` 的扫码入口置顶并加 `hot`。
+- **旧版 MPay 兼容（v2.0.3）**：iOS 官服模式下把 `Build.ID`、`ro.build.id`、`unknown` 写入 `ad_platform_list` 为 `MuMu`，并设置 `modules.login.force_use_platform=2`，避免旧版 MPay（如 5.6.0、《阴阳师：百闻牌》等）丢弃 `src_client_type` 后仍落回安卓平台。
+
+### 支持的渠道
+
+| 渠道 | 登录方式 | 说明 |
+| --- | --- | --- |
+| 华为 | App 扫码 / 本机网页 | 扫码轮询；有 `qrWebUrl` 时打开内置网页轮询 |
+| 荣耀 | App 扫码 / 本机网页 | 同上 |
+| 哔哩哔哩 | App 扫码 | 二维码图片轮询 |
+| 应用宝（微信） | 微信扫码 | 二维码图片轮询 |
+| OPPO | 内置网页登录 | `HeytapNativeApi` JS Bridge 模拟设备与安全校验 |
+| vivo | 内置网页登录 | 读取回调 Cookie，支持多小号列表切换 |
+| 九游 / UC | 手机号短信验证码 | 区号 + 手机号 + 验证码，多子账号时弹出选择 |
+| 4399 | 内置网页回调 | 捕获 callback URL + Cookie 换取凭据 |
+| 应用宝（QQ） | 内置网页 QQ 授权 | 拦截 `tauth.qq.com` 回调 / 隐式 token |
+
+- 渠道卡片在「渠道服 / 代理」页三列网格展示：**第一次点只选中，再点一次进入登录**；已登录渠道可切换为当前启用。
+- 已登录渠道详情条提供独立的「重新登录」「清除凭据」两个按钮；清除后若正在使用该渠道会自动回退安卓官服。
+- 渠道账号按游戏缓存（`ChannelStore`），vivo / OPPO 多小号可在详情条横向切换。
+- 扫码弹窗（对齐上游 `ChannelAuthDialogs`）：二维码 + 状态胶囊 + 刷新/关闭，含「本机网页直接登录」入口；UC 短信弹窗：区号/手机号/验证码 + 60 秒倒计时 + 全宽登录按钮。
+- 内置网页登录页（`ChannelWebLoginActivity`）：按渠道品牌色渐变的头部 + 渠道徽标 + 状态副标题 + 胶囊关闭/返回按钮；OPPO 安全校验弹窗复用同款头部。
+- 渠道目录：内置 `assets/channel_catalog.json` 共 **49 款游戏**（`config_version=2`，同步上游 v2.0.3），启动时可从 GitHub API / raw / `dl.naptila.cc` 静默同步更高版本并缓存；支持 `ChannelStore` 自定义配置覆盖。上游 v2.0.3 为《猫和老鼠》补齐应用宝微信、九游、4399 配置。
+- 更新检查（`GameChannelCatalog.checkAppUpdate`）：更新说明始终取配置内置 `changelog`（仅当目录版本高于本机版本时），不再截取 GitHub Release 正文。
+
+### 使用步骤
+
+1. 在 App 顶部切到「渠道服 / 代理」Tab（与 iOS 登录、模块页共用同一张顶部游戏卡）。
+2. 选目标游戏 → 选择「安卓官服 / iOS 官服」或某个渠道（未登录渠道卡片第一次点只选中，再点一次进入授权）。
+3. 按需打开「记住账号」（仅官服模式显示）。
+4. 点「先强停游戏」彻底结束游戏进程，再点「启动代理并冷启游戏」。
+5. 游戏启动后在登录页点「扫码登录」；已启用渠道且已登录时会自动注入凭据，无需真扫码。
+6. 换号/换渠道：回到 App 点其他模式或渠道；运行中点「停止」结束代理。
+
+---
+
+## 三、Xposed 模块
 
 模块做的事只有一句：**让游戏以为自己在 MuMu 模拟器里跑**。MuMu 渠道的官服 SDK 会放出平台选择与扫码入口，这才有了"选 iOS / 鸿蒙 / PC"的机会。
 
@@ -292,16 +372,16 @@ FORCE_PLATFORM         // 强制平台
 
 ---
 
-## 三、网易应用过滤与目标选择
+## 四、网易应用过滤与目标选择
 
 这是两条路径**故意做成不一样**的地方，也是这个项目最容易误解的点。
 
-### App 侧（iOS 登录）：尽量宽
+### App 侧（游戏选择器）：尽量宽
 
 - 枚举本机**所有带启动图标的应用**，不只是网易游戏。
-- 顶部有「仅网易应用」开关，默认开启；判定规则是包名等于 `com.netease` 或以 `com.netease.` 开头。
-- 列表里网易应用会打「网易」标签，其余应用排在后面。
-- 关掉开关即可看到全部应用——有些渠道包、测试包不一定符合前缀规则。
+- 选择器（`AppPickerDialog`，v6.8 起对齐上游样式，v7.3 保留网页筛选）提供「只显示网易应用」开关，默认关闭、状态记忆在 `app_picker/only_netease`；判定规则是包名等于 `com.netease` 或以 `com.netease.` 开头。
+- 开启后只列出网易应用，并显示「仅网易应用 · 共 N 个应用」；关闭时列出全部应用，可按名称或包名搜索。
+- 不限死网易前缀，是因为有些渠道包、测试包不一定符合前缀规则。
 
 为什么这么宽：iOS 登录**不需要针对游戏改代码**，能力来自游戏自带的网页桥。能不能用只取决于两个运行时条件：
 
@@ -332,7 +412,7 @@ TOM  = new GameProfile("com.netease.tom",  "猫和老鼠", true, true);  // v5.2
 
 ---
 
-## 四、二合一架构是怎么做的
+## 五、二合一架构是怎么做的
 
 一个 APK 同时是"可安装的普通 App"和"Xposed 模块"，靠的是三样东西：
 
@@ -344,7 +424,8 @@ TOM  = new GameProfile("com.netease.tom",  "猫和老鼠", true, true);  // v5.2
 
 ```
 点桌面图标 → MainActivity（普通 App 进程，包名 cn.ratwl.androidloginios）
-               └─ bridge/ 本地回环 + 种子写入
+               ├─ bridge/ 本地回环 + 种子写入（iOS 登录）
+               └─ channel/ + proxy/ 渠道登录 + 本地 MPay 代理（渠道服）
 
 游戏启动    → 框架加载模块 dex → XposedEntry.handleLoadPackage
                └─ 门禁通过 → xposed/ 渠道与平台 hook
@@ -352,23 +433,25 @@ TOM  = new GameProfile("com.netease.tom",  "猫和老鼠", true, true);  // v5.2
 
 互不干扰的原因：
 
-- `bridge/` 只被 `MainActivity` 调用，跑在模块自己的进程里。
+- `bridge/`、`channel/`、`proxy/` 只被 App 界面调用，跑在模块自己的进程里；其中代理只监听 `127.0.0.1`，由游戏通过深链冷启连接。
 - `xposed/` 只在门禁通过的游戏进程里执行，且所有 hook 体都包在 `HookGuard.safe()` 里，单个出口失败不影响其它出口，更不会把游戏带崩。
 
 ---
 
-## 五、兼容性矩阵
+## 六、兼容性矩阵
 
 | 环境 | iOS 登录 | Xposed 模块 | 运行模式 | 备注 |
 | --- | :-: | :-: | --- | --- |
 | 真机 + 面具 + LSPosed | ✅ | ✅ | 面具直连 | 所有网易游戏都注入；三端字段仅下表验证过的游戏 |
 | 模拟器 + 面具 + LSPosed | ✅ | ✅ | 面具直连 | 与真机同口径：模拟器跑的是安卓版游戏，冒充 MuMu 一样有效 |
 | LSPatch 内嵌 | ✅ | ✅ | 框架限定 | 无 root，按内嵌的单个游戏算，所以只认三款 |
-| 真机，无 root，无框架 | ✅ | ❌ | — | App 侧照常可用 |
+| 真机，无 root，无框架 | ✅ | ❌ | — | App 侧照常可用（含渠道服 / 本地代理） |
 | **Dual Space 1.94（推荐）** | ✅ | ✅ | 框架限定 | 已实测：光遇出三端；猫和老鼠 iOS 登录可用 |
 | 元萝卜 1.0.14 + Android 15 及以下 | ✅ | 未验证 | 框架限定 | 官方适配范围是 Android 12–15 |
 | 元萝卜 1.0.14 + Android 16/17 | ✅ | ❌ | 框架限定 | 见下 |
 | 模拟器，无面具 | ✅ | ❌ | 框架限定 | 没有注入通道，装不了 LSPosed 就无从生效 |
+
+**渠道服 / 本地代理**不依赖面具或容器，任何 Android 8.0+ 设备都能用；已在 Android 12 MuMu 模拟器实测 OPPO 欢太 / 华为 / B 站 / 九游网页与扫码、短信弹窗及代理配置改写。渠道登录接口由各厂商提供，可用性随其策略变化。
 
 ### 已实测游戏清单（截至 v5.22）
 
@@ -386,11 +469,12 @@ TOM  = new GameProfile("com.netease.tom",  "猫和老鼠", true, true);  // v5.2
 
 ---
 
-## 六、安装与使用
+## 七、安装与使用
 
 1. 安装 APK（既是 App 也是模块）。
 2. **只用 iOS 登录**：直接打开 App，按[上文步骤](#使用步骤)操作，不需要任何框架。
-3. **要用平台选择**，按顺序挑一条：
+3. **只用渠道服 / 本地代理**：切到顶部「渠道服 / 代理」Tab，按[第二章](#二渠道服--本地代理无需框架)操作，不需要任何框架。
+4. **要用平台选择**，按顺序挑一条：
 
    | 优先级 | 环境 | 做法 |
    | --- | --- | --- |
@@ -398,7 +482,7 @@ TOM  = new GameProfile("com.netease.tom",  "猫和老鼠", true, true);  // v5.2
    | 2 | 免 ROOT · Dual Space | 把模块和游戏都装进空间 → 长按游戏 →「管理插件」→ 启用本模块 → 作用域选「当前应用」 |
    | 3 | 免 ROOT · 元萝卜 | 同上，但仅限 Android 12–15；Android 16/17 上引擎不工作，不要浪费时间 |
 
-4. 进游戏后：光遇点账号图标 → 切换账号，能看到 iOS / Android / 鸿蒙三端；第五人格直接以 PC 端登录。
+5. 进游戏后：光遇点账号图标 → 切换账号，能看到 iOS / Android / 鸿蒙三端；第五人格直接以 PC 端登录。
 
 App 的「模块 / 版本」页会直接显示**当前运行模式**（真机/模拟器 + 有无面具 + 全量/限定），装完可以先看一眼再动手。
 
@@ -410,7 +494,7 @@ App 的「模块 / 版本」页会直接显示**当前运行模式**（真机/�
 
 ---
 
-## 七、构建
+## 八、构建
 
 | 项 | 版本 |
 | --- | --- |
@@ -451,11 +535,13 @@ java -Djava.awt.headless=true -cp . IconGen app/src/main/res/drawable-xxxhdpi/ic
 
 ---
 
-## 八、项目结构
+## 九、项目结构
 
 ```text
 app/src/main/
-├── assets/xposed_init                     # Xposed 入口声明（一行）
+├── assets/
+│   ├── channel_catalog.json               # 渠道目录（49 款游戏，config_version 2）
+│   └── xposed_init                        # Xposed 入口声明（一行）
 ├── java/cn/ratwl/androidloginios/
 │   ├── MainActivity / ModuleInfo          # 界面入口、版本与链接常量
 │   ├── bridge/                            # iOS 登录（来自 netease-ios 的 Java 移植）
@@ -465,9 +551,21 @@ app/src/main/
 │   │   ├── SeedStorage                    # 标准缓存 / SAF 双通道写入
 │   │   ├── BridgePage / HttpRequest       # 桥接页与最小 HTTP 解析
 │   │   └── BridgePrefs                    # 会话状态持久化
+│   ├── channel/                           # 渠道服（上游 v2.0.3 移植）
+│   │   ├── ChannelModels / ChannelSessionManager / ChannelStore
+│   │   ├── GameChannelCatalog             # 内置 + 云端目录、渠道配置解析、更新检查
+│   │   ├── net/                           # ChannelHttp、JsonUtil、QrBitmapGenerator
+│   │   ├── provider/                      # 9 家渠道 Provider（B站/华为/荣耀/OPPO/vivo/九游/4399/应用宝 QQ·微信）
+│   │   └── ui/ChannelWebLoginActivity     # 渠道内置网页登录（WebView + OPPO JS Bridge）
+│   ├── proxy/                             # 本地 MPay 代理（上游 v2.0.3 移植）
+│   │   ├── MpayProxyServer                # 127.0.0.1 回环代理与响应改写
+│   │   ├── MpayProxyService               # 前台服务、通知、WakeLock
+│   │   ├── ProxyModes                     # 模式与运行状态
+│   │   ├── DeepLinkLauncher / AppManifestInspector
+│   │   └── ProxyLog                       # 代理日志（界面「代理状态」卡）
 │   ├── core/                              # 模块配置与适配白名单
 │   │   ├── DeviceEnv                      # 真机/模拟器、面具检测 → 决定运行模式
-│   │   ├── GameProfile                    # 框架模式下的硬白名单（光遇 / 第五）
+│   │   ├── GameProfile                    # 框架模式下的硬白名单（光遇 / 第五 / 猫和老鼠）
 │   │   ├── ModuleConfig / HookConfig      # 开关与运行时配置
 │   │   └── CloneHosts / Xlog
 │   ├── xposed/                            # 注入侧
@@ -482,17 +580,22 @@ app/src/main/
 │   │   ├── HookGuard / CrashGuard         # 异常隔离与崩溃防护
 │   │   ├── BootGuard                      # 启动检测
 │   │   └── HookFlags                      # 5 个编译期诊断开关
-│   └── ui/                                # 纯平台 View 实现，无 Material 依赖
-└── res/                                   # 自适应图标（网易红 + 白字）
+│   └── ui/                                # 纯平台 View 实现，无 Material / AndroidX 依赖
+│       ├── MainActivity                   # 三 Tab 主界面（iOS 登录 | 渠道服/代理 | 模块/版本）
+│       ├── ProxyFragment / ProxyActivity  # 代理与渠道服页面（Fragment 同页切换）
+│       ├── UcSmsLoginDialog               # 九游短信验证码登录弹窗
+│       ├── AppPickerDialog                # 应用选择器（搜索 + 只显示网易应用）
+│       ├── Palette / UiKit / ToggleView   # 主题配色与自绘控件
+└── res/                                   # 自适应图标、品牌矢量图标、顶部 Logo
 ```
 
 ---
 
-## 九、技术细节
+## 十、技术细节
 
 ### 为什么 UI 不用 AppCompat / Compose
 
-模块会被塞进游戏进程，任何多余的库都会进入宿主 ClassLoader，撞名风险随体积线性上升。所以整界面是平台原生 `View` + 自绘 `UiKit`，APK 只有 80KB 左右。
+模块会被塞进游戏进程，任何多余的库都会进入宿主 ClassLoader，撞名风险随体积线性上升。所以整界面是平台原生 `View` + 自绘 `UiKit`；加入渠道目录、WebView 渠道登录与本地代理后 APK 约 240KB（v7.3），仍然没有任何 AndroidX / Material 依赖。
 
 ### 门禁为什么不用无条件的 `startsWith`
 
@@ -514,12 +617,25 @@ app/src/main/
 
 `widget_file_provider` 是 UniSDK 给游戏开放的缓存 Provider，不是每个游戏都有。没有的话只能走 SAF 让用户授权 `Android/media/<包名>` 目录，再由 App 直接写文件。两条通道在 `SeedStorage` 里统一成同一个写入接口，失败时分别返回 `storage_failed` / `directory_required`。
 
+### 本地代理为什么能改变官服登录平台
+
+官服 SDK 的登录会话由 `pc_ext_info.src_client_type` 等字段决定客户端平台。本项目在游戏与 `service.mkey.163.com` 之间起本机回环代理，直接把响应里的 `src_client_type` 改成所选平台（`1` 安卓 / `2` iOS），同时按「记住账号」开关写入或移除 `is_from_ticket_login`，因此游戏无需改包也能落到 iOS 角色。旧版 MPay 还会参考 `ad_platform_list[ro.build.id]` 的 MuMu 兼容项，所以 v2.0.3 在 iOS 官服模式下额外写入 `unknown` / 本机 `ro.build.id` 映射与 `force_use_platform=2`。
+
+### 渠道服免扫码是怎么接上的
+
+第三方渠道（B 站 / 华为 / 荣耀 / OPPO / vivo / 九游 / 4399 / 应用宝）的登录由各 Provider 完成（扫码轮询、内置网页回调或短信验证码），成功后把渠道会话（uid、昵称、token、extraSauth 等）保存在 `ChannelStore`。此时再冷启游戏，本地代理拦截 `create_login`、`qrcode/image`、`qrcode/query` 与 `exchange_token`：直接返回占位二维码，并在兑换阶段用渠道会话拼出官服用户 JSON（`login_channel` 对应渠道、`pc_ext_info` 填渠道字段），游戏拿到有效的渠道官服会话，不需要用户再扫码。
+
+### 目录同步与更新检查
+
+`GameChannelCatalog` 同时内置 `assets/channel_catalog.json` 并从 GitHub API / raw / `dl.naptila.cc` 按 `config_version` 同步更高版本，缓存到 `files/channel_catalog_cloud.json`。`checkAppUpdate` 的更新说明始终取目录 meta 的 `changelog`（仅当目录版本高于当前版本时），不再使用 GitHub Release body；远程请求带 `Accept-Encoding: gzip`、`Cache-Control: no-cache` 与 `User-Agent: netease-ios/<版本>`（对齐上游 v2.0.3）。
+
 ---
 
-## 十、已知限制
+## 十一、已知限制
 
-- **仅网易官服**：B 站服、渠道服账号体系不同，不适用。
+- **iOS 登录桥仅适用网易官服账号**：渠道服账号体系不同，请改用「渠道服 / 本地代理」；该能力已支持 B 站、华为、荣耀、OPPO、vivo、九游、4399、应用宝（微信 / QQ）9 家渠道，但渠道接口由各厂商提供，可用性会随其策略调整。
 - **依赖游戏导出网页桥**：未导出 `GMWebviewActivity` 的客户端无法使用 iOS 登录。
+- **代理冷启依赖深链**：目标游戏需导出 `UniDeepLinkActivity`（或可探测到的深链 Activity）；「渠道服 / 代理」页会显示「深链已就绪 / 待配深链」。
 - **XP 注入范围随环境变**：有面具时（真机、模拟器同口径）对所有网易游戏注入，但其中只有光遇、第五人格的三端字段被适配过；没有面具时只对三款（含猫和老鼠）注入。
 - **面具分支的注入没在真机上验过**：作者手上只有一台无 root 的 Android 17 真机，和一台 Android 12 x86
   虚拟机（伪装成红米、带 `su`、带 Magisk Delta）。分流逻辑已在该虚拟机上核对——它被判为
@@ -528,6 +644,7 @@ app/src/main/
   提示条第三行是否「面具直连 · 网易游戏全量」。
 - **元萝卜 + Android 16/17 不可用**：容器引擎与新版 ART 不兼容，与本模块无关。
 - **种子格式需逐游戏验证**：不同游戏对 `pc_ext_info` 的接受程度不同，报 `sdk_invalid_session` 即表示尚未适配。
+- **渠道配置以目录为准**：仅目录中已配置对应渠道的游戏可直接使用（内置 49 款，支持云端同步与自定义覆盖）；未配置的游戏不会出现在可登录渠道里。
 
 ---
 
@@ -535,9 +652,9 @@ app/src/main/
 
 本项目站在几个开源项目与个人研究之上。为了不产生误解，下面把**每一处借鉴的具体范围**写清楚。
 
-### 1. iOS 登录部分：`Naptila/netease-ios`（代码移植）
+### 1. iOS 登录 / 渠道服 / 本地代理：`Naptila/netease-ios`（代码移植）
 
-本项目的 **iOS 登录部分（`bridge/` 包）是 [Naptila/netease-ios](https://github.com/Naptila/netease-ios) 的 Java 移植**：协议常量、种子结构、回环桥、状态机与错误文案均来自该项目，并按上游 **v1.3.3** 对齐（含 v1.3.1 的「按游戏独立控制非空占位 token、默认空串规避 1311 清库」、v1.3.2 的后台冻结检测，以及 v1.3.3 的「`is_remember` 改为按游戏可选、默认关闭」策略）。项目布局与「App 直接当工具用」的产品形态也来源于它。感谢原作者的开源工作。
+本项目的 **iOS 登录（`bridge/`）、渠道服（`channel/`）与本地 MPay 代理（`proxy/`）都是 [Naptila/netease-ios](https://github.com/Naptila/netease-ios) 的 Java 移植**：协议常量、种子结构、回环桥、状态机、渠道协议、本地代理改写逻辑、渠道目录与错误文案均来自该项目，并按上游 **v2.0.3（含其后清理目录冗余字段的提交）** 对齐（iOS 登录部分此前已对齐 v1.3.3，包括「按游戏独立控制非空占位 token、默认空串规避 1311 清库」、后台冻结检测与 `is_remember` 按游戏可选；v6.0 起补齐本地代理、9 家渠道 Provider、渠道目录与扫码/短信弹窗；v7.2 同步 v2.0.3 的旧版 MPay「阴阳师：百闻牌」兼容、《猫和老鼠》渠道配置与更新日志展示）。界面布局与品牌图标（`ic_brand_*`、`ic_qr_code`）也参考上游。项目布局与「App 直接当工具用」的产品形态同样来源于它。感谢原作者的开源工作。
 
 ### 2. Xposed 模块部分：`Naptila/netease-mumu`（借鉴思路与常量，未复制代码）
 

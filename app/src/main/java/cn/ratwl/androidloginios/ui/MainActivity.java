@@ -40,6 +40,8 @@ import cn.ratwl.androidloginios.bridge.SeedTransportMode;
 import cn.ratwl.androidloginios.core.DeviceEnv;
 import cn.ratwl.androidloginios.core.GameProfile;
 import cn.ratwl.androidloginios.core.ModuleConfig;
+import cn.ratwl.androidloginios.proxy.MpayProxyService;
+import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 
 /**
  * 主界面：iOS 登录桥（默认）+ 模块与版本面板。
@@ -76,9 +78,14 @@ public class MainActivity extends Activity {
 
     // ---- 视图 ----
     private TextView segmentIos;
+    private TextView segmentProxy;
     private TextView segmentModule;
     private LinearLayout panelIos;
+    private FrameLayout panelProxy;
     private LinearLayout panelModule;
+    private ScrollView mainScroll;
+    private ProxyFragment proxyFragment;
+    private int currentTab = 0; // 0=iOS 登录, 1=渠道服/代理, 2=模块/版本
     private LinearLayout gameCard;
     private LinearLayout banner;
     private LinearLayout optionStandard;
@@ -140,6 +147,9 @@ public class MainActivity extends Activity {
         }
         refreshState(!busy);
         renderAll();
+        if (proxyFragment != null) {
+            proxyFragment.syncSharedGame();
+        }
     }
 
     @Override
@@ -149,6 +159,16 @@ public class MainActivity extends Activity {
             session = null;
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        // 代理页（通知权限）结果转发给内嵌 Fragment
+        if (proxyFragment != null
+                && requestCode == ProxyFragment.REQ_POST_NOTIFICATIONS) {
+            proxyFragment.handlePermissionResult(requestCode, permissions, grantResults);
+        }
     }
 
     @Override
@@ -164,7 +184,8 @@ public class MainActivity extends Activity {
 
     private void applyWindowChrome() {
         Window window = getWindow();
-        window.setStatusBarColor(p.bg);
+        // 透明状态栏：让渐变背景延伸到状态栏后面，内容由根布局 padding 下移避开
+        window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(p.bg);
         View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
@@ -184,8 +205,11 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackground(UiKit.verticalGradient(this,
                 p.dark ? 0xFF16233C : 0xFFE7F0FF, p.bg, 0f));
+        // 状态栏透明，为内容预留状态栏高度，避免标题被时间/电量栏压住
+        root.setPadding(0, UiKit.statusBarHeight(this), 0, 0);
 
         ScrollView scroll = new ScrollView(this);
+        mainScroll = scroll;
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
 
@@ -201,6 +225,12 @@ public class MainActivity extends Activity {
         panelIos = buildIosPanel();
         content.addView(panelIos, UiKit.matchWrap());
 
+        // 代理面板与 iOS 面板同处一个滚动容器、共用顶部游戏卡与三段切换（不再整屏覆盖）
+        panelProxy = new FrameLayout(this);
+        panelProxy.setId(View.generateViewId());
+        panelProxy.setVisibility(View.GONE);
+        content.addView(panelProxy, UiKit.matchWrap());
+
         panelModule = buildModulePanel();
         panelModule.setVisibility(View.GONE);
         content.addView(panelModule, UiKit.matchWrap());
@@ -209,7 +239,28 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        proxyFragment = new ProxyFragment();
+        getFragmentManager().beginTransaction()
+                .add(panelProxy.getId(), proxyFragment, "proxy")
+                .commit();
+
         setContentView(root);
+    }
+
+    /** 供内嵌代理面板读取宿主当前选中的游戏（经典模式与代理模式共用一张游戏卡）。 */
+    public InstalledApp currentGame() {
+        return current;
+    }
+
+    /** 供内嵌代理面板在未选游戏时拉起同一套游戏选择器。 */
+    public void openGamePicker() {
+        openPicker();
+    }
+
+    /** 供内嵌代理面板在深链检测/代理状态变化后刷新共用游戏卡胶囊。 */
+    public void refreshGameCard() {
+        renderGameCard();
     }
 
     /**
@@ -278,16 +329,16 @@ public class MainActivity extends Activity {
                 p.dark ? 0xFF121C31 : 0xFFF5F8FF, 24f));
 
         LinearLayout titleRow = UiKit.row(this, Gravity.CENTER_VERTICAL);
-        TextView logo = UiKit.text(this, "iOS", 15f, p.primary, true);
-        logo.setGravity(Gravity.CENTER);
-        logo.setBackground(UiKit.solid(this, p.primaryContainer, 14f));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_header_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         titleRow.addView(logo, new LinearLayout.LayoutParams(
                 UiKit.dp(this, 46), UiKit.dp(this, 46)));
 
         LinearLayout titleBox = UiKit.column(this);
         titleBox.setPadding(UiKit.dp(this, 12), 0, 0, 0);
-        titleBox.addView(UiKit.text(this, "网易iOS登录", 19f, p.text, true));
-        titleBox.addView(UiKit.text(this, "在安卓端登录 iOS 角色", 11.5f,
+        titleBox.addView(UiKit.text(this, "网易游戏 iOS / 渠道服登录", 19f, p.text, true));
+        titleBox.addView(UiKit.text(this, "在官服登录 iOS 与安卓渠道服角色", 11.5f,
                 p.textDim, false));
         titleRow.addView(titleBox, UiKit.weightedWrap(1f));
         card.addView(titleRow, UiKit.matchWrap());
@@ -305,7 +356,7 @@ public class MainActivity extends Activity {
                 UiKit.weightedWrap(1f));
         card.addView(linkRow, UiKit.matchWrap());
 
-        card.addView(UiKit.spacer(this, 13));
+        card.addView(UiKit.spacer(this, 18));
 
         gameCard = UiKit.column(this);
         card.addView(gameCard, UiKit.matchWrap());
@@ -319,35 +370,55 @@ public class MainActivity extends Activity {
         bar.setPadding(pad, pad, pad, pad);
 
         segmentIos = segmentTab("iOS 登录", true);
+        segmentProxy = segmentTab("渠道服 / 代理", false);
         segmentModule = segmentTab("模块 / 版本", false);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 0, UiKit.dp(this, 36), 1f);
         bar.addView(segmentIos, params);
-        LinearLayout.LayoutParams params2 = new LinearLayout.LayoutParams(
-                0, UiKit.dp(this, 36), 1f);
-        bar.addView(segmentModule, params2);
+        bar.addView(segmentProxy, new LinearLayout.LayoutParams(
+                0, UiKit.dp(this, 36), 1f));
+        bar.addView(segmentModule, new LinearLayout.LayoutParams(
+                0, UiKit.dp(this, 36), 1f));
 
-        segmentIos.setOnClickListener(v -> switchTab(true));
-        segmentModule.setOnClickListener(v -> switchTab(false));
+        segmentIos.setOnClickListener(v -> switchTab(0));
+        segmentProxy.setOnClickListener(v -> switchTab(1));
+        segmentModule.setOnClickListener(v -> switchTab(2));
         return bar;
     }
 
     private TextView segmentTab(String label, boolean active) {
-        TextView tab = UiKit.text(this, label, 13f, p.text, active);
+        TextView tab = UiKit.text(this, label, 12.5f, p.text, active);
         tab.setGravity(Gravity.CENTER);
         tab.setBackground(UiKit.solid(this,
                 active ? (p.dark ? 0xFF25334F : 0xFFFFFFFF) : Color.TRANSPARENT, 11f));
         return tab;
     }
 
-    private void switchTab(boolean ios) {
-        panelIos.setVisibility(ios ? View.VISIBLE : View.GONE);
-        panelModule.setVisibility(ios ? View.GONE : View.VISIBLE);
-        styleTab(segmentIos, ios);
-        styleTab(segmentModule, !ios);
-        if (!ios) {
+    /** 三态切换：0=iOS 登录, 1=渠道服/代理, 2=模块/版本。代理页为同页面内嵌面板。 */
+    private void switchTab(int tab) {
+        currentTab = tab;
+        boolean showIos = tab == 0;
+        boolean showProxy = tab == 1;
+        boolean showModule = tab == 2;
+        panelIos.setVisibility(showIos ? View.VISIBLE : View.GONE);
+        panelProxy.setVisibility(showProxy ? View.VISIBLE : View.GONE);
+        panelModule.setVisibility(showModule ? View.VISIBLE : View.GONE);
+        styleTab(segmentIos, showIos);
+        styleTab(segmentProxy, showProxy);
+        styleTab(segmentModule, showModule);
+        if (showProxy && proxyFragment != null) {
+            proxyFragment.onShown();
+        }
+        if (showModule) {
             renderVersionPanel();
         }
+        // 共用游戏卡第二枚胶囊随 Tab 切换：经典模式看准备状态，代理模式看深链/运行状态
+        renderGameCard();
+    }
+
+    /** 供代理页返回按钮调用，切回 iOS 登录页。 */
+    public void showIosTab() {
+        switchTab(0);
     }
 
     private void styleTab(TextView tab, boolean active) {
@@ -736,7 +807,27 @@ public class MainActivity extends Activity {
         String modeLabel;
         int modeFg;
         int modeBg;
-        if (submittedCurrent) {
+        if (currentTab == 1) {
+            // 对齐上游：代理模式看运行状态 / 深链就绪 / 待配深链
+            ProxyRuntimeState runtime = MpayProxyService.getRuntimeState();
+            if (runtime != null && runtime.running) {
+                modeLabel = "代理运行中 :" + runtime.port;
+                modeFg = p.success;
+                modeBg = p.successBg;
+            } else if (proxyFragment != null && proxyFragment.hasDeepLinkReady()) {
+                modeLabel = "深链已就绪";
+                modeFg = p.success;
+                modeBg = p.successBg;
+            } else if (proxyFragment != null && proxyFragment.isInspecting()) {
+                modeLabel = "检测深链中…";
+                modeFg = p.textDim;
+                modeBg = p.cardAlt;
+            } else {
+                modeLabel = "待配深链";
+                modeFg = p.warn;
+                modeBg = p.warnBg;
+            }
+        } else if (submittedCurrent) {
             modeLabel = "已准备就绪";
             modeFg = p.success;
             modeBg = p.successBg;
@@ -785,7 +876,7 @@ public class MainActivity extends Activity {
         banner.setOrientation(LinearLayout.HORIZONTAL);
         banner.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView dot = UiKit.text(this, busy ? "…" : "●", 13f, fg, true);
+        TextView dot = UiKit.text(this, busy ? "…" : "ⓘ", busy ? 13f : 15f, fg, true);
         dot.setPadding(0, 0, UiKit.dp(this, 10), 0);
         banner.addView(dot);
         TextView text = UiKit.text(this, message, 12.5f, fg, true);
@@ -981,6 +1072,10 @@ public class MainActivity extends Activity {
                 .apply();
         refreshState(true);
         renderAll();
+        // 游戏为经典模式与代理模式共用：选择变化后同步代理面板
+        if (proxyFragment != null) {
+            proxyFragment.syncSharedGame();
+        }
     }
 
     private void openGame() {
@@ -1170,6 +1265,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // 代理页（渠道网页登录）结果转发给内嵌 Fragment
+        if (proxyFragment != null
+                && requestCode == ProxyFragment.REQ_WEB_LOGIN) {
+            proxyFragment.handleActivityResult(requestCode, resultCode, data);
+            return;
+        }
         if (requestCode != REQ_DIRECTORY) {
             return;
         }

@@ -21,6 +21,18 @@ public final class UiKit {
                 context.getResources().getDisplayMetrics()));
     }
 
+    /** 状态栏高度（px）。主题把状态栏设为透明并允许内容绘制到其后，需要手动为内容预留这段空间。 */
+    public static int statusBarHeight(Context context) {
+        int id = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (id > 0) {
+            try {
+                return context.getResources().getDimensionPixelSize(id);
+            } catch (Throwable ignored) {
+            }
+        }
+        return dp(context, 24);
+    }
+
     public static TextView text(Context context, CharSequence content, float sp, int color,
                                 boolean bold) {
         TextView view = new TextView(context);

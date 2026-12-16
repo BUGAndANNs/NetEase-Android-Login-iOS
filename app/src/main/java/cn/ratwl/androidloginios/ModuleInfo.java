@@ -10,7 +10,7 @@ public final class ModuleInfo {
     }
 
     /** 当前版本名，注入进程无 Context 时也能打日志。 */
-    public static final String VERSION = "5.41";
+    public static final String VERSION = "7.3";
 
     /** 公众号 */
     public static final String WECHAT_PUBLIC_ACCOUNT = "CNRatwl";

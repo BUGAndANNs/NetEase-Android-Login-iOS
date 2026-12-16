@@ -81,18 +81,20 @@ public final class AppPickerDialog {
         LinearLayout root = UiKit.column(activity);
         root.setBackground(UiKit.stroked(activity, palette.card, palette.outline, 22f, 1f));
         int pad = UiKit.dp(activity, 18);
-        root.setPadding(pad, pad, pad, UiKit.dp(activity, 12));
+        root.setPadding(pad, pad, pad, UiKit.dp(activity, 10));
 
         LinearLayout headerRow = UiKit.row(activity, Gravity.CENTER_VERTICAL);
         LinearLayout titleBox = UiKit.column(activity);
-        titleBox.addView(UiKit.text(activity, "选择已安装的应用", 16f, palette.text, true));
+        titleBox.addView(UiKit.text(activity, "选择已安装的应用", 18f, palette.text, true));
         titleBox.addView(UiKit.text(activity, "选择要登录 iOS 角色的网易游戏", 11.5f,
                 palette.textDim, false));
         headerRow.addView(titleBox, UiKit.weightedWrap(1f));
 
-        refreshButton = UiKit.text(activity, "刷新", 13f, palette.primary, true);
-        refreshButton.setPadding(UiKit.dp(activity, 10), UiKit.dp(activity, 6),
-                UiKit.dp(activity, 4), UiKit.dp(activity, 6));
+        refreshButton = UiKit.text(activity, "↻", 22f, palette.primary, true);
+        refreshButton.setGravity(Gravity.CENTER);
+        refreshButton.setContentDescription("刷新");
+        refreshButton.setPadding(UiKit.dp(activity, 10), UiKit.dp(activity, 2),
+                UiKit.dp(activity, 6), UiKit.dp(activity, 2));
         refreshButton.setOnClickListener(v -> {
             if (!loading) {
                 listener.onRefresh();
@@ -110,8 +112,8 @@ public final class AppPickerDialog {
         search.setTextColor(palette.text);
         search.setHintTextColor(palette.textDim);
         search.setBackground(UiKit.stroked(activity, palette.cardAlt, palette.outline, 13f, 1f));
-        search.setPadding(UiKit.dp(activity, 12), UiKit.dp(activity, 8),
-                UiKit.dp(activity, 12), UiKit.dp(activity, 8));
+        search.setPadding(UiKit.dp(activity, 12), UiKit.dp(activity, 9),
+                UiKit.dp(activity, 12), UiKit.dp(activity, 9));
         search.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -132,10 +134,9 @@ public final class AppPickerDialog {
 
         // ---- 只显示网易应用（按包名前缀过滤）----
         LinearLayout filterRow = UiKit.row(activity, Gravity.CENTER_VERTICAL);
-        filterRow.setBackground(UiKit.stroked(activity, palette.cardAlt,
-                palette.outline, 13f, 1f));
-        int fPadH = UiKit.dp(activity, 12);
-        filterRow.setPadding(fPadH, UiKit.dp(activity, 5), fPadH, UiKit.dp(activity, 5));
+        filterRow.setBackground(UiKit.stroked(activity, palette.cardAlt, palette.outline, 13f, 1f));
+        filterRow.setPadding(UiKit.dp(activity, 12), UiKit.dp(activity, 7),
+                UiKit.dp(activity, 10), UiKit.dp(activity, 7));
 
         LinearLayout filterBox = UiKit.column(activity);
         filterBox.addView(UiKit.text(activity, "只显示网易应用", 12.5f, palette.text, true));
@@ -157,16 +158,16 @@ public final class AppPickerDialog {
         filterRow.setOnClickListener(v -> neteaseToggle.performClick());
         root.addView(filterRow, UiKit.matchWrap());
 
-        root.addView(UiKit.spacer(activity, 10));
+        root.addView(UiKit.spacer(activity, 8));
 
         FrameLayout listHolder = new FrameLayout(activity);
         list = new ListView(activity);
         list.setDivider(null);
-        list.setDividerHeight(UiKit.dp(activity, 6));
+        list.setDividerHeight(0);
         list.setVerticalScrollBarEnabled(false);
         list.setAdapter(adapter);
         listHolder.addView(list, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(activity, 330)));
+                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(activity, 380)));
 
         emptyView = UiKit.text(activity, "正在读取本机已安装应用…", 12f, palette.textDim, false);
         emptyView.setGravity(Gravity.CENTER);
@@ -181,10 +182,13 @@ public final class AppPickerDialog {
         root.addView(UiKit.spacer(activity, 10));
 
         TextView close = UiKit.text(activity, "关闭", 13.5f, palette.primary, true);
-        close.setGravity(Gravity.END);
-        close.setPadding(0, UiKit.dp(activity, 8), 0, UiKit.dp(activity, 8));
+        close.setGravity(Gravity.CENTER);
+        close.setPadding(UiKit.dp(activity, 14), UiKit.dp(activity, 8),
+                UiKit.dp(activity, 6), UiKit.dp(activity, 8));
         close.setOnClickListener(v -> dialog.dismiss());
-        root.addView(close, UiKit.matchWrap());
+        LinearLayout closeRow = UiKit.row(activity, Gravity.CENTER_VERTICAL | Gravity.END);
+        closeRow.addView(close);
+        root.addView(closeRow, UiKit.matchWrap());
 
         dialog.setContentView(root);
         Window window = dialog.getWindow();
@@ -220,7 +224,7 @@ public final class AppPickerDialog {
         if (apps != null) {
             this.all.addAll(apps);
         }
-        refreshButton.setText(loading ? "刷新中…" : "刷新");
+        refreshButton.setText(loading ? "…" : "↻");
         refreshButton.setAlpha(loading ? 0.5f : 1f);
         String query = search.getText() == null ? "" : search.getText().toString();
         applyFilter(query);
@@ -286,10 +290,8 @@ public final class AppPickerDialog {
             final InstalledApp app = filtered.get(position);
             LinearLayout row = UiKit.row(activity, Gravity.CENTER_VERTICAL);
             boolean selected = app.packageName().equals(currentPackage);
-            row.setBackground(UiKit.stroked(activity,
-                    selected ? palette.primaryContainer : palette.cardAlt,
-                    selected ? palette.primary : palette.outline, 13f, selected ? 1.4f : 1f));
-            int padH = UiKit.dp(activity, 11);
+            row.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            int padH = UiKit.dp(activity, 6);
             int padV = UiKit.dp(activity, 9);
             row.setPadding(padH, padV, padH, padV);
             row.setOnClickListener(v -> {
@@ -300,36 +302,23 @@ public final class AppPickerDialog {
             ImageView icon = new ImageView(activity);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             LinearLayout.LayoutParams iconParams =
-                    new LinearLayout.LayoutParams(UiKit.dp(activity, 34), UiKit.dp(activity, 34));
+                    new LinearLayout.LayoutParams(UiKit.dp(activity, 42), UiKit.dp(activity, 42));
             row.addView(icon, iconParams);
             icon.setTag(app.packageName());
             loadIconAsync(icon, app.packageName());
 
             LinearLayout textBox = UiKit.column(activity);
-            textBox.setPadding(UiKit.dp(activity, 10), 0, 0, 0);
-            LinearLayout nameRow = UiKit.row(activity, Gravity.CENTER_VERTICAL);
-            TextView name = UiKit.text(activity, app.label(), 14f, palette.text, true);
+            textBox.setPadding(UiKit.dp(activity, 12), 0, 0, 0);
+            TextView name = UiKit.text(activity, app.label(), 14.5f, palette.text, true);
             name.setSingleLine(true);
-            nameRow.addView(name);
-            if (GameTarget.isNetease(app.packageName())) {
-                TextView tag = UiKit.text(activity, "网易", 9.5f, palette.primary, true);
-                tag.setBackground(UiKit.solid(activity, palette.primaryContainer, 8f));
-                tag.setPadding(UiKit.dp(activity, 5), UiKit.dp(activity, 1),
-                        UiKit.dp(activity, 5), UiKit.dp(activity, 1));
-                LinearLayout.LayoutParams tagParams = UiKit.wrapWrap();
-                tagParams.leftMargin = UiKit.dp(activity, 6);
-                nameRow.addView(tag, tagParams);
-            }
-            TextView pkg = UiKit.text(activity, app.packageName()
-                            + (app.versionName.isEmpty() ? "" : " · v" + app.versionName),
-                    11f, palette.textDim, false);
+            TextView pkg = UiKit.text(activity, app.packageName(), 11f, palette.textDim, false);
             pkg.setSingleLine(true);
-            textBox.addView(nameRow, UiKit.matchWrap());
+            textBox.addView(name, UiKit.matchWrap());
             textBox.addView(pkg, UiKit.matchWrap());
             row.addView(textBox, UiKit.weightedWrap(1f));
 
-            TextView indicator = UiKit.text(activity, selected ? "✓" : "", 15f,
-                    palette.primary, true);
+            TextView indicator = UiKit.text(activity, selected ? "●" : "○", 16f,
+                    selected ? palette.primary : palette.textDim, false);
             row.addView(indicator);
             return row;
         }
