@@ -60,7 +60,15 @@
 - **9 家渠道自动登录**：B 站、华为、荣耀、OPPO、vivo、九游、4399、应用宝（微信 / QQ）扫码、内置网页或短信验证码登录后，游戏内扫码由代理自动注入渠道凭据，无需真扫码。
 - **渠道账号管理**：三列品牌卡片网格、选中/登录两步交互；已登录渠道进入**多账号列表模式**（显示「账号N：昵称」与「当前生效」标签，支持点击切换账号、行内「重新登录 / 清除凭据」、底部「＋ 登录新账号」不限数量），vivo / OPPO 另有多小号横向切换。
 - **渠道目录**：内置 49 款游戏，支持云端静默同步与自定义配置；「记住账号」、旧版 MPay 兼容与目录更新日志展示均对齐上游 v2.0.3。
+- **退出自动停代理（v7.4）**：回到本工具时自动检测目标游戏主进程是否已退出，确认退出后自动停止本地代理并复位状态。
 - **详情与操作**：完整原理、渠道表与使用步骤见[第二章](#二渠道服--本地代理无需框架)。
+
+### 应用更新检测（v7.7 起）
+
+- 启动时后台静默检查本仓库 GitHub 最新 Release；`tag_name` 高于当前版本时弹出「发现新版本」弹窗（当前版本 / 最新版本 / 更新说明 /「稍后再说」「前往 GitHub」）。
+- 「模块 / 版本」页提供「版本与更新」卡片与「检查更新」按钮，手动检测后提示发现新版本、当前已是最新或网络异常。
+- 更新检测按 **GitHub 官方 API → `gh-proxy.com` → `ghfast.top`** 多线路回退；更新说明优先取 Release body，为空时回退目录内置 `changelog`。
+- 网络不佳时，更新弹窗底部提供「跳转QQ群下载」与「跳转QQ频道下载」：QQ 群 `https://qm.qq.com/q/BQLKJtgX7M`，QQ 频道 `https://pd.qq.com/s/fz4iw2o5c`。
 
 ### 演示视频
 
@@ -215,7 +223,7 @@ App 在本机 127.0.0.1 起一个一次性 HTTP 服务（随机端口 + 24 字�
 - 扫码弹窗（对齐上游 `ChannelAuthDialogs`）：二维码 + 状态胶囊 + 刷新/关闭，含「本机网页直接登录」入口；UC 短信弹窗：区号/手机号/验证码 + 60 秒倒计时 + 全宽登录按钮。
 - 内置网页登录页（`ChannelWebLoginActivity`）：按渠道品牌色渐变的头部 + 渠道徽标 + 状态副标题 + 胶囊关闭/返回按钮；OPPO 安全校验弹窗复用同款头部。
 - 渠道目录：内置 `assets/channel_catalog.json` 共 **49 款游戏**（`config_version=2`，同步上游 v2.0.3），启动时可从 GitHub API / raw / `dl.naptila.cc` 静默同步更高版本并缓存；支持 `ChannelStore` 自定义配置覆盖。上游 v2.0.3 为《猫和老鼠》补齐应用宝微信、九游、4399 配置。
-- 更新检查（`GameChannelCatalog.checkAppUpdate`）：更新说明始终取配置内置 `changelog`（仅当目录版本高于本机版本时），不再截取 GitHub Release 正文。
+- 目录版本：`GameChannelCatalog` 启动时可按 `config_version` 从云端静默同步更高版本渠道目录；更新检查（`GameChannelCatalog.checkAppUpdateDetailed`）查询本仓库最新 Release，多线路回退并优先读取 Release body，另在「模块 / 版本」页提供手动检查。
 
 ### 使用步骤
 
@@ -561,6 +569,7 @@ app/src/main/
 │   │   ├── MpayProxyServer                # 127.0.0.1 回环代理与响应改写
 │   │   ├── MpayProxyService               # 前台服务、通知、WakeLock
 │   │   ├── ProxyModes                     # 模式与运行状态
+│   │   ├── GameProcessProbe               # 回到 App 时检测目标游戏是否退出
 │   │   ├── DeepLinkLauncher / AppManifestInspector
 │   │   └── ProxyLog                       # 代理日志（界面「代理状态」卡）
 │   ├── core/                              # 模块配置与适配白名单
@@ -582,7 +591,7 @@ app/src/main/
 │   │   └── HookFlags                      # 5 个编译期诊断开关
 │   └── ui/                                # 纯平台 View 实现，无 Material / AndroidX 依赖
 │       ├── MainActivity                   # 三 Tab 主界面（iOS 登录 | 渠道服/代理 | 模块/版本）
-│       ├── ProxyFragment / ProxyActivity  # 代理与渠道服页面（Fragment 同页切换）
+│       ├── ProxyFragment / ProxyActivity  # 代理与渠道服页面、账号列表、更新弹窗（同页切换）
 │       ├── UcSmsLoginDialog               # 九游短信验证码登录弹窗
 │       ├── AppPickerDialog                # 应用选择器（搜索 + 只显示网易应用）
 │       ├── Palette / UiKit / ToggleView   # 主题配色与自绘控件
@@ -627,7 +636,9 @@ app/src/main/
 
 ### 目录同步与更新检查
 
-`GameChannelCatalog` 同时内置 `assets/channel_catalog.json` 并从 GitHub API / raw / `dl.naptila.cc` 按 `config_version` 同步更高版本，缓存到 `files/channel_catalog_cloud.json`。`checkAppUpdate` 的更新说明始终取目录 meta 的 `changelog`（仅当目录版本高于当前版本时），不再使用 GitHub Release body；远程请求带 `Accept-Encoding: gzip`、`Cache-Control: no-cache` 与 `User-Agent: netease-ios/<版本>`（对齐上游 v2.0.3）。
+`GameChannelCatalog` 同时内置 `assets/channel_catalog.json` 并从 GitHub API / raw / `dl.naptila.cc` 按 `config_version` 同步更高版本，缓存到 `files/channel_catalog_cloud.json`。
+
+应用更新检查（v7.7 起）：`checkAppUpdateDetailed` 依次请求本仓库 `BUGAndANNs/NetEase-Android-Login-iOS` 最新 Release 的 GitHub 官方 API、`gh-proxy.com`、`ghfast.top`，任一线路成功即采用；`tag_name` 高于当前 `versionName` 时弹出更新弹窗，草稿与预发布版本忽略。更新说明优先取 Release `body`（上限 6000 字），为空时回退渠道目录 `changelog`；`html_url` 非 GitHub 地址时回退 `releases/latest`。检测失败不会打扰用户，手动检查会提示网络异常并可重试。远程请求带 `Accept-Encoding: gzip`、`Cache-Control: no-cache` 与 `User-Agent: netease-ios/<版本>`（对齐上游 v2.0.3）。
 
 ---
 
