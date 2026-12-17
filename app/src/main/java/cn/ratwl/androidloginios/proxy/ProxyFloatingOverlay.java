@@ -415,11 +415,13 @@ public final class ProxyFloatingOverlay {
         if (channelSection != null) channelSection.setVisibility(View.GONE);
         if (accountPickerSection != null) accountPickerSection.setVisibility(View.VISIBLE);
         if (accountPickerTitle != null) {
-            accountPickerTitle.setText(channel.displayName + " · 选择账号");
+            accountPickerTitle.setText(channel.displayName + " · " + accounts.size() + " 个账号");
         }
         if (accountPickerList != null) {
             accountPickerList.removeAllViews();
-            for (final ChannelAccountEntry entry : accounts) {
+            final TextView[] activeRowRef = new TextView[1];
+            for (int idx = 0; idx < accounts.size(); idx++) {
+                final ChannelAccountEntry entry = accounts.get(idx);
                 boolean active = entry.key != null && entry.key.equals(activeKey);
                 String label = (entry.nick == null || entry.nick.trim().isEmpty())
                         ? "账号 " + maskId(entry.uid) : entry.nick.trim();
@@ -432,20 +434,25 @@ public final class ProxyFloatingOverlay {
                 row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
                 row.setSingleLine(true);
                 row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                row.setLayoutParams(new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                row.setPadding(dp(12), dp(7), dp(12), dp(7));
+                row.setMinHeight(dp(36));
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (idx > 0) rowLp.topMargin = dp(5);
+                row.setLayoutParams(rowLp);
                 styleModeChip(row, active);
                 row.setOnClickListener(v -> {
                     callback.onSwitchChannelAccount(channel, entry.key);
                     setExpandedInternal(false);
                 });
                 accountPickerList.addView(row);
+                if (active) activeRowRef[0] = row;
             }
-            // 账号多时限制列表高度，避免悬浮窗超出屏幕
+            // 账号多时限制列表高度，避免悬浮窗超出屏幕；常显滚动条提示还能继续滑
             if (accountPickerScroll != null) {
                 int[] size = screenSize();
-                int maxH = Math.max(dp(120), (int) (size[1] * 0.5f));
-                if (accounts.size() > 4) {
+                int maxH = Math.max(dp(160), (int) (size[1] * 0.5f));
+                if (accounts.size() > 6) {
                     accountPickerScroll.setLayoutParams(new LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT, maxH));
                 } else {
@@ -453,6 +460,14 @@ public final class ProxyFloatingOverlay {
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT));
                 }
+                accountPickerScroll.post(() -> {
+                    if (accountPickerScroll == null) return;
+                    if (activeRowRef[0] != null) {
+                        accountPickerScroll.scrollTo(0, Math.max(0, activeRowRef[0].getTop() - dp(3)));
+                    } else {
+                        accountPickerScroll.scrollTo(0, 0);
+                    }
+                });
             }
         }
         if (rootView != null) rootView.post(() -> clampToScreen(false));
@@ -530,6 +545,11 @@ public final class ProxyFloatingOverlay {
         panel.setPadding(dp(12), dp(10), dp(12), dp(10));
         panel.setElevation(dp(6));
         panel.setBackground(roundedBg(COLOR_SURFACE_PANEL, dp(16), COLOR_BORDER));
+        // 固定上限宽度：账号昵称很长时省略号截断，不会把悬浮面板撑变形
+        int[] screen = screenSize();
+        int panelWidth = Math.min(dp(300), Math.max(dp(220), screen[0] - dp(24)));
+        panel.setLayoutParams(new FrameLayout.LayoutParams(
+                panelWidth, FrameLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -614,6 +634,8 @@ public final class ProxyFloatingOverlay {
         ScrollView pickerScroll = new ScrollView(context);
         accountPickerScroll = pickerScroll;
         pickerScroll.setVerticalScrollBarEnabled(true);
+        pickerScroll.setScrollbarFadingEnabled(false);
+        pickerScroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
         pickerScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         accountPickerList = new LinearLayout(context);
