@@ -202,6 +202,11 @@ public class MpayProxyService extends Service {
             }
 
             @Override
+            public void onSwitchChannelAccount(ChannelType channel, String accountKey) {
+                switchChannelAccountFromOverlay(channel, accountKey);
+            }
+
+            @Override
             public void onOpenMainApp() {
                 try {
                     Intent intent = new Intent(MpayProxyService.this, MainActivity.class);
@@ -244,6 +249,7 @@ public class MpayProxyService extends Service {
         if (running && isOverlayEnabled(this) && hasOverlayPermission(this)) {
             ensureOverlay().showOrUpdate(
                     target != null ? target.mode : ProxyTargetMode.OFFICIAL_ANDROID,
+                    target != null ? target.gameKey : "",
                     loggedInChannels(target));
         } else if (floatingOverlay != null) {
             floatingOverlay.hide();
@@ -279,6 +285,30 @@ public class MpayProxyService extends Service {
                 ? "已切换为 " + mode.displayName() + "，游戏内点扫码登录生效"
                 : "已切换为 " + mode.displayName();
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    /** 悬浮窗内选择渠道服账号：先设为该渠道当前生效账号，再切到该渠道模式。 */
+    private void switchChannelAccountFromOverlay(ChannelType channel, String accountKey) {
+        MpayProxyServer server = sharedServer;
+        if (server == null || !server.isRunning()) {
+            return;
+        }
+        ActiveProxyTarget current = server.getActiveTarget();
+        if (current == null || channel == null || accountKey == null) {
+            return;
+        }
+        if (!ChannelStore.setActiveAccount(this, current.gameKey, channel, accountKey)) {
+            Toast.makeText(this, "切换账号失败，请重新选择", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        switchModeFromOverlay(new ProxyTargetMode.Channel(channel));
+        cn.ratwl.androidloginios.channel.ChannelModels.ChannelAccountSummary summary =
+                ChannelStore.summarizeAccount(this, current.gameKey, channel);
+        String nick = summary != null && summary.nick != null ? summary.nick.trim() : "";
+        if (nick.isEmpty() && summary != null) nick = summary.uid;
+        if (nick == null) nick = "";
+        Toast.makeText(this, "已切换为 " + channel.shortName + " 账号「" + nick
+                + "」，游戏内点扫码登录生效", Toast.LENGTH_SHORT).show();
     }
 
     private void startAsForeground(Notification notification) {
