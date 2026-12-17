@@ -107,6 +107,9 @@ public class MainActivity extends Activity {
     private ToggleView tokenToggle;
     private LinearLayout rememberRow;
     private ToggleView rememberToggle;
+    private LinearLayout overlayRow;
+    private ToggleView overlayToggle;
+    private boolean pendingEnableOverlayAfterPermission;
     private TextView prepareButton;
     private LinearLayout scopeBox;
     private LinearLayout versionBox;
@@ -158,8 +161,25 @@ public class MainActivity extends Activity {
         if (current != null) {
             current = GameTarget.inspect(this, current.spec);
         }
-        refreshState(!busy);
+
+        // 悬浮窗权限页返回后自动开启开关；经典/代理两种模式共用同一偏好
+        boolean overlayGrantedNow = false;
+        if (pendingEnableOverlayAfterPermission) {
+            pendingEnableOverlayAfterPermission = false;
+            if (MpayProxyService.hasOverlayPermission(this)) {
+                MpayProxyService.setOverlayEnabled(this, true);
+                MpayProxyService.syncOverlayIfRunning(this);
+                overlayGrantedNow = true;
+            }
+        } else if (overlayEffectiveEnabled()) {
+            MpayProxyService.syncOverlayIfRunning(this);
+        }
+
+        refreshState(!busy && !overlayGrantedNow);
         renderAll();
+        if (overlayGrantedNow) {
+            showMessage("已开启悬浮窗防冻结，准备期间将显示悬浮胶囊。", StatusTone.SUCCESS);
+        }
         if (proxyFragment != null) {
             proxyFragment.syncSharedGame();
         }
@@ -437,6 +457,10 @@ public class MainActivity extends Activity {
         if (showModule) {
             renderVersionPanel();
         }
+        // 回到经典模式时同步悬浮窗开关（代理页可能刚修改过同一个偏好）
+        if (showIos) {
+            renderTransport();
+        }
         // 共用游戏卡第二枚胶囊随 Tab 切换：经典模式看准备状态，代理模式看深链/运行状态
         renderGameCard();
     }
@@ -512,6 +536,13 @@ public class MainActivity extends Activity {
         card.addView(UiKit.spacer(this, 8));
         card.addView(rememberRow, UiKit.matchWrap());
 
+        // 与代理模式共用同一个「悬浮窗防冻结」开关：经典模式准备期间显示临时胶囊
+        overlayRow = compatibilityRow("悬浮窗防冻结", overlayDescription());
+        overlayRow.setOnClickListener(v -> toggleOverlayEnabled(!overlayEffectiveEnabled()));
+        overlayToggle = (ToggleView) overlayRow.getTag();
+        card.addView(UiKit.spacer(this, 8));
+        card.addView(overlayRow, UiKit.matchWrap());
+
         card.addView(UiKit.spacer(this, 14));
 
         prepareButton = UiKit.text(this, "一键准备 iOS 登录", 15f, p.onPrimary, true);
@@ -575,7 +606,9 @@ public class MainActivity extends Activity {
                 UiKit.dp(this, 11), UiKit.dp(this, 8));
         LinearLayout textBox = UiKit.column(this);
         textBox.addView(UiKit.text(this, title, 12.5f, p.text, true));
-        textBox.addView(UiKit.text(this, desc, 10.5f, p.textDim, false));
+        TextView descView = UiKit.text(this, desc, 10.5f, p.textDim, false);
+        descView.setTag("desc");
+        textBox.addView(descView);
         row.addView(textBox, UiKit.weightedWrap(1f));
         ToggleView toggle = new ToggleView(this, p, false);
         toggle.setTapEnabled(false); // 点击由整行统一处理，避免开关与行双触发抵消
@@ -919,6 +952,7 @@ public class MainActivity extends Activity {
             rememberToggle.setChecked(rememberAccount);
             rememberRow.setAlpha(busy ? 0.55f : 1f);
         }
+        refreshOverlayRow();
         if (safRow != null) {
             safRow.setVisibility(transportMode == SeedTransportMode.SAF_MEDIA
                     ? View.VISIBLE : View.GONE);
@@ -1359,6 +1393,71 @@ public class MainActivity extends Activity {
             SeedStorage.setRememberAccountEnabled(this, current.packageName(), enabled);
         }
         renderTransport();
+    }
+
+    /** 悬浮窗开关的实际生效状态：开关与系统权限都满足时才算开启。 */
+    private boolean overlayEffectiveEnabled() {
+        return MpayProxyService.isOverlayEnabled(this)
+                && MpayProxyService.hasOverlayPermission(this);
+    }
+
+    private String overlayDescription() {
+        boolean saved = MpayProxyService.isOverlayEnabled(this);
+        boolean granted = MpayProxyService.hasOverlayPermission(this);
+        if (saved && granted) {
+            return "准备期间显示悬浮胶囊，完成后自动消失";
+        }
+        if (saved && !granted) {
+            return "尚未授予悬浮窗权限，开启将前往授权";
+        }
+        return "减少拉起游戏网页时本地服务被系统后台冻结";
+    }
+
+    /** 经典模式与代理模式共用同一个悬浮窗偏好，任一侧修改后两侧显示同步。 */
+    private void refreshOverlayRow() {
+        if (overlayRow == null || overlayToggle == null) {
+            return;
+        }
+        overlayToggle.setChecked(overlayEffectiveEnabled());
+        overlayRow.setAlpha(busy ? 0.55f : 1f);
+        View desc = overlayRow.findViewWithTag("desc");
+        if (desc instanceof TextView) {
+            ((TextView) desc).setText(overlayDescription());
+        }
+    }
+
+    /** 对齐上游 toggleProxyOverlay：未授权时先跳系统设置，返回后自动打开。 */
+    private void toggleOverlayEnabled(boolean enabled) {
+        if (busy) {
+            return;
+        }
+        if (enabled && !MpayProxyService.hasOverlayPermission(this)) {
+            pendingEnableOverlayAfterPermission = true;
+            showMessage("请授予「显示在其他应用上层」悬浮窗权限，返回后将自动开启。",
+                    StatusTone.WARNING);
+            MpayProxyService.openOverlayPermissionSettings(this);
+            refreshOverlayRow();
+            return;
+        }
+        pendingEnableOverlayAfterPermission = false;
+        MpayProxyService.setOverlayEnabled(this, enabled);
+        MpayProxyService.syncOverlayIfRunning(this);
+        if (!enabled && classicOverlay != null) {
+            classicOverlay.hide();
+            classicOverlay = null;
+        }
+        refreshOverlayRow();
+        showMessage(enabled ? "已开启悬浮窗防冻结，代理运行期间将显示悬浮球。"
+                : "已关闭悬浮窗防冻结。",
+                enabled ? StatusTone.SUCCESS : StatusTone.NEUTRAL);
+    }
+
+    /** 代理页关闭悬浮窗时也收起经典模式的临时胶囊。 */
+    public void hideClassicOverlay() {
+        if (classicOverlay != null) {
+            classicOverlay.hide();
+            classicOverlay = null;
+        }
     }
 
     private void authorizeDirectory() {

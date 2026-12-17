@@ -516,6 +516,9 @@ public class ProxyFragment extends android.app.Fragment {
         }
         pendingEnableOverlayAfterPermission = false;
         MpayProxyService.setOverlayEnabled(ctx, enabled);
+        if (!enabled && ctx instanceof MainActivity) {
+            ((MainActivity) ctx).hideClassicOverlay();
+        }
         if (overlayToggle != null) overlayToggle.setChecked(enabled);
         MpayProxyService.syncOverlayIfRunning(ctx);
         refreshOverlayRow();
