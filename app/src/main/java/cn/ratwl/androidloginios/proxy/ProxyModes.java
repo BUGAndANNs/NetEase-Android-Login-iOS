@@ -60,6 +60,12 @@ public final class ProxyModes {
             this.mode = mode;
             this.persistQrLogin = persistQrLogin;
         }
+
+        /** 悬浮窗快速切换模式时保留游戏 / 账号配置，仅替换代理模式（对齐上游 v2.0.4）。 */
+        public ActiveProxyTarget withMode(ProxyTargetMode newMode) {
+            return new ActiveProxyTarget(packageName, gameKey, detectedGameId,
+                    newMode, persistQrLogin);
+        }
     }
 
     public static final class ProxyRuntimeState {

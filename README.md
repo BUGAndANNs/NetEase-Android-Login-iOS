@@ -19,7 +19,7 @@
 | ![iOS 登录主界面](docs/screenshots/01-home.png) | ![9 家安卓渠道服卡片](docs/screenshots/02-channel.png) | ![适配范围与运行模式](docs/screenshots/03-scope.png) |
 | 选好游戏 → 一键准备 iOS 会话 | 9 家渠道扫码 / 网页 / 短信登录，多账号可切换 | 运行模式、适配范围与更新检查 |
 
-> **当前版本 v7.9（2026-12-16）**：在 v6.0 完整移植上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios) 的**本地 MPay 代理 + 多渠道登录**内核（Kotlin → Java，UI 沿用本项目纯平台 View 风格）基础上，已同步上游 **v2.0.3**（含「记住账号」开关、9 家渠道扫码/网页/短信登录、渠道目录 49 款游戏与云端静默更新、旧版 MPay iOS 官服直登修复、《猫和老鼠》渠道配置、更新说明改用配置内置 changelog）。v7.4 起返回本工具会自动检测游戏已退出并停止代理；v7.5 新增渠道服**多账号模式**（每个渠道可保存并切换无限个账号），v7.6 优化账号列表配色与主题统一；v7.7 新增启动自动检测更新与「模块/版本」页手动检查更新；v7.8 检测更新增加 GitHub 反代多线路回退；v7.9 更新弹窗备用入口改为「跳转QQ群下载 / 跳转QQ频道下载」。渠道登录协议为上游既有实现，是否可用取决于各厂商接口当前状态。完整版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+> **当前版本 v8.0（2026-12-17）**：在 v6.0 完整移植上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios) 的**本地 MPay 代理 + 多渠道登录**内核（Kotlin → Java，UI 沿用本项目纯平台 View 风格）基础上，已同步上游 **v2.0.4**（含「记住账号」开关、9 家渠道扫码/网页/短信登录、渠道目录 49 款游戏与云端静默更新、旧版 MPay iOS 官服直登修复、悬浮窗防冻结与游戏内快捷切换）。v7.4 起返回本工具会自动检测游戏已退出并停止代理；v7.5 新增渠道服**多账号模式**（每个渠道可保存并切换无限个账号），v7.6 优化账号列表配色与主题统一；v7.7 新增启动自动检测更新与「模块/版本」页手动检查更新；v7.8 检测更新增加 GitHub 反代多线路回退；v7.9 更新弹窗备用入口改为「跳转QQ群下载 / 跳转QQ频道下载」；v8.0 同步上游 v2.0.4，新增「悬浮窗防冻结」与游戏内快捷切换。渠道登录协议为上游既有实现，是否可用取决于各厂商接口当前状态。完整版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 > 仅适配本人合法持有的账号，不修改游戏包体、不拦截账号密码与登录凭据。详见文末免责声明。
 >
@@ -67,6 +67,7 @@
 - **渠道账号管理**：三列品牌卡片网格、选中/登录两步交互；已登录渠道进入**多账号列表模式**（显示「账号N：昵称」与「当前生效」标签，支持点击切换账号、行内「重新登录 / 清除凭据」、底部「＋ 登录新账号」不限数量），vivo / OPPO 另有多小号横向切换。
 - **渠道目录**：内置 49 款游戏，支持云端静默同步与自定义配置；「记住账号」、旧版 MPay 兼容与目录更新日志展示均对齐上游 v2.0.3。
 - **退出自动停代理（v7.4）**：回到本工具时自动检测目标游戏主进程是否已退出，确认退出后自动停止本地代理并复位状态。
+- **悬浮窗防冻结（v8.0）**：可选开关，代理运行期间在屏幕边缘显示可拖动悬浮胶囊；点击可在游戏内切换安卓 / iOS 官服、已登录渠道服，打开主界面或停止代理。经典 iOS 准备窗口也会显示临时悬浮提示并可取消。首次开启需授予「显示在其他应用上层」权限。
 - **详情与操作**：完整原理、渠道表与使用步骤见[第二章](#二渠道服--本地代理无需框架)。
 
 ### 应用更新检测（v7.7 起）
@@ -575,6 +576,8 @@ app/src/main/
 │   │   ├── MpayProxyServer                # 127.0.0.1 回环代理与响应改写
 │   │   ├── MpayProxyService               # 前台服务、通知、WakeLock
 │   │   ├── ProxyModes                     # 模式与运行状态
+│   │   ├── ProxyFloatingOverlay           # 代理悬浮胶囊：快捷切换 / 停止（v8.0）
+│   │   ├── ClassicPrepareOverlay          # 经典 iOS 准备期间的临时悬浮提示（v8.0）
 │   │   ├── GameProcessProbe               # 回到 App 时检测目标游戏是否退出
 │   │   ├── DeepLinkLauncher / AppManifestInspector
 │   │   └── ProxyLog                       # 代理日志（界面「代理状态」卡）
@@ -610,7 +613,7 @@ app/src/main/
 
 ### 为什么 UI 不用 AppCompat / Compose
 
-模块会被塞进游戏进程，任何多余的库都会进入宿主 ClassLoader，撞名风险随体积线性上升。所以整界面是平台原生 `View` + 自绘 `UiKit`；加入渠道目录、WebView 渠道登录与本地代理后 APK 约 240KB（v7.9），仍然没有任何 AndroidX / Material 依赖。
+模块会被塞进游戏进程，任何多余的库都会进入宿主 ClassLoader，撞名风险随体积线性上升。所以整界面是平台原生 `View` + 自绘 `UiKit`；加入渠道目录、WebView 渠道登录与本地代理后 APK 约 260KB（v8.0），仍然没有任何 AndroidX / Material 依赖。
 
 ### 门禁为什么不用无条件的 `startsWith`
 
@@ -636,6 +639,10 @@ app/src/main/
 
 官服 SDK 的登录会话由 `pc_ext_info.src_client_type` 等字段决定客户端平台。本项目在游戏与 `service.mkey.163.com` 之间起本机回环代理，直接把响应里的 `src_client_type` 改成所选平台（`1` 安卓 / `2` iOS），同时按「记住账号」开关写入或移除 `is_from_ticket_login`，因此游戏无需改包也能落到 iOS 角色。旧版 MPay 还会参考 `ad_platform_list[ro.build.id]` 的 MuMu 兼容项，所以 v2.0.3 在 iOS 官服模式下额外写入 `unknown` / 本机 `ro.build.id` 映射与 `force_use_platform=2`。
 
+### 悬浮窗防冻结是怎么做的
+
+`MpayProxyService` 在代理运行时按开关与 `SYSTEM_ALERT_WINDOW` 授权状态创建 `TYPE_APPLICATION_OVERLAY` 悬浮胶囊（`ProxyFloatingOverlay`）：折叠态展示当前模式，展开后可切换安卓 / iOS 官服与已登录渠道服、打开主界面或停止代理。切换只替换 `ActiveProxyTarget.mode`，保留游戏、gameId 和「记住账号」配置，并同步持久化选择、通知与界面状态。经典 iOS 准备的短窗口另用 `ClassicPrepareOverlay` 显示进度与取消按钮，完成后即移除。悬浮窗是系统覆盖层，不会修改游戏包体或拦截账号密码。
+
 ### 渠道服免扫码是怎么接上的
 
 第三方渠道（B 站 / 华为 / 荣耀 / OPPO / vivo / 九游 / 4399 / 应用宝）的登录由各 Provider 完成（扫码轮询、内置网页回调或短信验证码），成功后把渠道会话（uid、昵称、token、extraSauth 等）保存在 `ChannelStore`。此时再冷启游戏，本地代理拦截 `create_login`、`qrcode/image`、`qrcode/query` 与 `exchange_token`：直接返回占位二维码，并在兑换阶段用渠道会话拼出官服用户 JSON（`login_channel` 对应渠道、`pc_ext_info` 填渠道字段），游戏拿到有效的渠道官服会话，不需要用户再扫码。
@@ -644,7 +651,7 @@ app/src/main/
 
 `GameChannelCatalog` 同时内置 `assets/channel_catalog.json` 并从 GitHub API / raw / `dl.naptila.cc` 按 `config_version` 同步更高版本，缓存到 `files/channel_catalog_cloud.json`。
 
-应用更新检查（v7.7 起）：`checkAppUpdateDetailed` 依次请求本仓库 `BUGAndANNs/NetEase-Android-Login-iOS` 最新 Release 的 GitHub 官方 API、`gh-proxy.com`、`ghfast.top`，任一线路成功即采用；`tag_name` 高于当前 `versionName` 时弹出更新弹窗，草稿与预发布版本忽略。更新说明优先取 Release `body`（上限 6000 字），为空时回退渠道目录 `changelog`；`html_url` 非 GitHub 地址时回退 `releases/latest`。检测失败不会打扰用户，手动检查会提示网络异常并可重试。远程请求带 `Accept-Encoding: gzip`、`Cache-Control: no-cache` 与 `User-Agent: netease-ios/<版本>`（对齐上游 v2.0.3）。
+应用更新检查（v7.7 起）：`checkAppUpdateDetailed` 依次请求本仓库 `BUGAndANNs/NetEase-Android-Login-iOS` 最新 Release 的 GitHub 官方 API、`gh-proxy.com`、`ghfast.top`，任一线路成功即采用；`tag_name` 高于当前 `versionName` 时弹出更新弹窗，草稿与预发布版本忽略。更新说明优先取 Release `body`（上限 6000 字），为空时回退渠道目录 `changelog`；`html_url` 非 GitHub 地址时回退 `releases/latest`。检测失败不会打扰用户，手动检查会提示网络异常并可重试。远程请求带 `Accept-Encoding: gzip`、`Cache-Control: no-cache` 与 `User-Agent: netease-ios/<目录版本>`（v8.0 起为 2.0.4，对齐上游 v2.0.4）。
 
 ---
 

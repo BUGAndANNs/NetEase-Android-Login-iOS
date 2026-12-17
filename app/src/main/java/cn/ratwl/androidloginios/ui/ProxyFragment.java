@@ -121,6 +121,9 @@ public class ProxyFragment extends android.app.Fragment {
     private LinearLayout channelBox;
     private LinearLayout rememberRow;
     private ToggleView proxyPersistToggle;
+    private LinearLayout overlayRow;
+    private ToggleView overlayToggle;
+    private boolean pendingEnableOverlayAfterPermission;
     private TextView runtimePill;
     private TextView currentModeView;
     private TextView mainAction;
@@ -177,6 +180,7 @@ public class ProxyFragment extends android.app.Fragment {
     @Override
     public void onResume() {
         super.onResume();
+        handleOverlayPermissionReturn();
         onShown();
     }
 
@@ -186,10 +190,36 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         syncSharedGame();
+        syncModeFromRuntimeIfNeeded();
         refreshAccountStatus();
+        refreshOverlayRow();
         renderModes();
         renderStatus();
         renderLogs();
+    }
+
+    /** 悬浮窗内切换过模式后，回到 App 时与运行中的代理目标保持一致（对齐上游 v2.0.4）。 */
+    private void syncModeFromRuntimeIfNeeded() {
+        if (current == null) {
+            return;
+        }
+        ProxyRuntimeState state = MpayProxyService.getRuntimeState();
+        if (state != null && state.running && state.target != null
+                && current.packageName().equals(state.target.packageName)) {
+            if (proxyMode != state.target.mode) {
+                proxyMode = state.target.mode;
+                focusedChannel = selectedChannel();
+                prefs.edit().putString(PREFIX_MODE + current.packageName(), proxyMode.id()).apply();
+            }
+            return;
+        }
+        // 悬浮窗切换过模式且代理已停止时，仍与持久化选择保持一致
+        ProxyTargetMode remembered = ProxyTargetMode.fromId(
+                prefs.getString(PREFIX_MODE + current.packageName(), null));
+        if (!proxyMode.id().equals(remembered.id())) {
+            proxyMode = remembered;
+            focusedChannel = selectedChannel();
+        }
     }
 
     /**
@@ -329,8 +359,8 @@ public class ProxyFragment extends android.app.Fragment {
         // 标题 + 运行状态胶囊（未启动 / :端口）
         LinearLayout header = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
         LinearLayout titleBox = UiKit.column(ctx);
-        titleBox.addView(UiKit.text(ctx, "本地代理与渠道服登录", 15f, p.text, true));
-        titleBox.addView(UiKit.text(ctx, "支持官服与第三方安卓渠道服登录", 11f, p.textDim, false));
+        titleBox.addView(UiKit.text(ctx, "代理与登录", 15f, p.text, true));
+        titleBox.addView(UiKit.text(ctx, "官服 / 渠道服一键切换", 11f, p.textDim, false));
         header.addView(titleBox, UiKit.weightedWrap(1f));
         runtimePill = UiKit.text(ctx, "● 未启动", 11f, p.textDim, true);
         runtimePill.setGravity(Gravity.CENTER);
@@ -365,6 +395,23 @@ public class ProxyFragment extends android.app.Fragment {
         rememberRow.addView(proxyPersistToggle, UiKit.wrapWrap());
         rememberRow.setOnClickListener(v -> applyProxyQrPersist(!proxyQrPersist));
         card.addView(rememberRow, UiKit.matchWrap());
+
+        // 悬浮窗防冻结（上游 v2.0.4）
+        card.addView(UiKit.spacer(ctx, 8));
+        overlayRow = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+        overlayRow.setBackground(UiKit.stroked(ctx, p.cardAlt, p.outline, 13f, 1f));
+        overlayRow.setPadding(UiKit.dp(ctx, 12), UiKit.dp(ctx, 8),
+                UiKit.dp(ctx, 8), UiKit.dp(ctx, 8));
+        LinearLayout overlayInfo = UiKit.column(ctx);
+        overlayInfo.addView(UiKit.text(ctx, "悬浮窗防冻结", 13f, p.text, true));
+        overlayInfo.addView(UiKit.text(ctx,
+                "代理运行时显示悬浮球，可快捷切平台或停止", 10.5f, p.textDim, false));
+        overlayRow.addView(overlayInfo, UiKit.weightedWrap(1f));
+        overlayToggle = new ToggleView(ctx, p, MpayProxyService.isOverlayEnabled(ctx));
+        overlayToggle.setOnCheckedChange(checked -> applyOverlayEnabled(checked));
+        overlayRow.addView(overlayToggle, UiKit.wrapWrap());
+        overlayRow.setOnClickListener(v -> applyOverlayEnabled(!MpayProxyService.isOverlayEnabled(ctx)));
+        card.addView(overlayRow, UiKit.matchWrap());
 
         // 当前模式提示条
         card.addView(UiKit.spacer(ctx, 10));
@@ -423,7 +470,7 @@ public class ProxyFragment extends android.app.Fragment {
                 new LinearLayout.LayoutParams(UiKit.dp(ctx, 14), ViewGroup.LayoutParams.WRAP_CONTENT));
         tip.addView(UiKit.text(ctx,
                 "首次启动前请先点「先强停游戏」彻底结束后台，再点「启动代理并冷启游戏」。"
-                        + "为避免切回游戏时代理被冻结，请在系统设置中将本应用设为允许后台运行/不限制电池优化。",
+                        + "若切回游戏时代理被冻结，建议开启上方「悬浮窗防冻结」，并允许本应用后台运行/不限制电池优化。",
                 11.5f, p.warn, false), UiKit.weightedWrap(1f));
         card.addView(tip, UiKit.matchWrap());
         return card;
@@ -449,6 +496,68 @@ public class ProxyFragment extends android.app.Fragment {
         ActiveProxyTarget target = buildActiveProxyTarget();
         if (target != null) {
             MpayProxyService.updateTargetIfRunning(getActivity(), target);
+        }
+    }
+
+    /** 「悬浮窗防冻结」开关：需要 SYSTEM_ALERT_WINDOW，授权返回后自动开启（对齐上游 v2.0.4）。 */
+    private void applyOverlayEnabled(boolean enabled) {
+        Context ctx = getActivity();
+        if (ctx == null) {
+            return;
+        }
+        if (enabled && !MpayProxyService.hasOverlayPermission(ctx)) {
+            pendingEnableOverlayAfterPermission = true;
+            if (overlayToggle != null) overlayToggle.setChecked(false);
+            showMessage("请授予「显示在其他应用上层」权限，返回后将自动开启悬浮窗防冻结。",
+                    StatusTone.WARNING);
+            MpayProxyService.openOverlayPermissionSettings(ctx);
+            refreshOverlayRow();
+            return;
+        }
+        pendingEnableOverlayAfterPermission = false;
+        MpayProxyService.setOverlayEnabled(ctx, enabled);
+        if (overlayToggle != null) overlayToggle.setChecked(enabled);
+        MpayProxyService.syncOverlayIfRunning(ctx);
+        refreshOverlayRow();
+        showMessage(enabled ? "已开启悬浮窗防冻结，代理运行期间将显示悬浮球。"
+                : "已关闭悬浮窗防冻结。", StatusTone.NEUTRAL);
+    }
+
+    /** 从系统悬浮窗权限页返回时，自动打开之前请求的开关。 */
+    private void handleOverlayPermissionReturn() {
+        Context ctx = getActivity();
+        if (ctx == null || !pendingEnableOverlayAfterPermission) {
+            return;
+        }
+        pendingEnableOverlayAfterPermission = false;
+        if (MpayProxyService.hasOverlayPermission(ctx)) {
+            MpayProxyService.setOverlayEnabled(ctx, true);
+            if (overlayToggle != null) overlayToggle.setChecked(true);
+            MpayProxyService.syncOverlayIfRunning(ctx);
+            showMessage("已授予悬浮窗权限，悬浮窗防冻结已开启。", StatusTone.SUCCESS);
+        } else {
+            showMessage("未授予悬浮窗权限，悬浮窗防冻结保持关闭。", StatusTone.WARNING);
+        }
+        refreshOverlayRow();
+    }
+
+    /** 根据权限与开关状态刷新悬浮窗开关副标题。 */
+    private void refreshOverlayRow() {
+        Context ctx = getActivity();
+        if (ctx == null || overlayToggle == null) {
+            return;
+        }
+        boolean enabled = MpayProxyService.isOverlayEnabled(ctx);
+        boolean granted = MpayProxyService.hasOverlayPermission(ctx);
+        overlayToggle.setChecked(enabled && granted);
+        if (overlayRow != null && overlayRow.getChildCount() > 0) {
+            View info = overlayRow.getChildAt(0);
+            if (info instanceof LinearLayout && ((LinearLayout) info).getChildCount() > 1) {
+                TextView desc = (TextView) ((LinearLayout) info).getChildAt(1);
+                desc.setText(enabled && granted ? "代理运行时显示悬浮球，可快捷切平台或停止"
+                        : enabled && !granted ? "尚未授予悬浮窗权限，点击开启将前往授权"
+                        : "减少切回游戏时代理被系统后台冻结");
+            }
         }
     }
 
@@ -769,26 +878,18 @@ public class ProxyFragment extends android.app.Fragment {
         tile.addView(col, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 右上角状态角标：当前启用且已登录打勾；仅已登录显示绿点
-        if (active && logged) {
-            TextView check = UiKit.text(ctx, "✓", 10f, Color.WHITE, true);
-            check.setGravity(Gravity.CENTER);
-            check.setBackground(UiKit.solid(ctx, accent, 8f));
+        // 右上角状态图标：对齐上游 v2.0.4，已登录统一使用勾选图标
+        if (logged) {
+            ImageView check = new ImageView(ctx);
+            check.setImageResource(R.drawable.ic_check_circle);
+            check.setColorFilter(active ? accent : p.success);
+            check.setScaleType(ImageView.ScaleType.FIT_CENTER);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     UiKit.dp(ctx, 16), UiKit.dp(ctx, 16));
             lp.gravity = Gravity.TOP | Gravity.END;
             int m = UiKit.dp(ctx, 4);
             lp.setMargins(0, m, m, 0);
             tile.addView(check, lp);
-        } else if (logged) {
-            View dot = new View(ctx);
-            dot.setBackground(UiKit.solid(ctx, p.success, 4f));
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    UiKit.dp(ctx, 8), UiKit.dp(ctx, 8));
-            lp.gravity = Gravity.TOP | Gravity.END;
-            int m = UiKit.dp(ctx, 6);
-            lp.setMargins(0, m, m, 0);
-            tile.addView(dot, lp);
         }
         return tile;
     }
@@ -1178,10 +1279,18 @@ public class ProxyFragment extends android.app.Fragment {
         ProxyRuntimeState state = MpayProxyService.getRuntimeState();
         boolean running = state != null && state.running;
         if (runtimePill != null) {
-            runtimePill.setText(running ? "● :" + state.port : "● 未启动");
+            runtimePill.setText(running ? ":" + state.port : "未启动");
             runtimePill.setTextColor(running ? p.success : p.textDim);
             runtimePill.setBackground(UiKit.solid(getActivity(),
                     running ? p.successBg : p.cardAlt, 10f));
+            Drawable stateIcon = getActivity().getResources().getDrawable(
+                    running ? R.drawable.ic_bolt : R.drawable.ic_stop_circle,
+                    getActivity().getTheme());
+            if (stateIcon != null) {
+                stateIcon.setTint(running ? p.success : p.textDim);
+                runtimePill.setCompoundDrawablesWithIntrinsicBounds(stateIcon, null, null, null);
+                runtimePill.setCompoundDrawablePadding(UiKit.dp(getActivity(), 4));
+            }
         }
         if (mainAction != null) {
             String label;

@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.ColorDrawable;
@@ -44,6 +45,7 @@ import cn.ratwl.androidloginios.bridge.SeedTransportMode;
 import cn.ratwl.androidloginios.core.DeviceEnv;
 import cn.ratwl.androidloginios.core.GameProfile;
 import cn.ratwl.androidloginios.core.ModuleConfig;
+import cn.ratwl.androidloginios.proxy.ClassicPrepareOverlay;
 import cn.ratwl.androidloginios.proxy.MpayProxyService;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 
@@ -63,6 +65,8 @@ public class MainActivity extends Activity {
 
     private Palette p;
     private MpayBridgeSession session;
+    /** 经典模式准备窗口的临时悬浮提示（上游 v2.0.4）。 */
+    private ClassicPrepareOverlay classicOverlay;
     private GameSpec directorySpec;
     private boolean resumePrepareAfterGrant;
 
@@ -162,7 +166,19 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (classicOverlay != null) {
+            classicOverlay.onScreenMetricsChanged(newConfig);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        if (classicOverlay != null) {
+            classicOverlay.hide();
+            classicOverlay = null;
+        }
         if (session != null) {
             session.close();
             session = null;
@@ -1429,6 +1445,14 @@ public class MainActivity extends Activity {
                             session = next;
                             refreshState(false);
                             renderAll();
+                            if (MpayProxyService.isOverlayEnabled(MainActivity.this)
+                                    && MpayProxyService.hasOverlayPermission(MainActivity.this)) {
+                                if (classicOverlay == null) {
+                                    classicOverlay = new ClassicPrepareOverlay(MainActivity.this,
+                                            () -> complete("已取消本次 iOS 登录准备。", StatusTone.NEUTRAL));
+                                }
+                                classicOverlay.show("准备 iOS 中…");
+                            }
                             next.start();
                         }
                     });
@@ -1458,6 +1482,10 @@ public class MainActivity extends Activity {
     }
 
     private void complete(String text, StatusTone resultTone) {
+        if (classicOverlay != null) {
+            classicOverlay.hide();
+            classicOverlay = null;
+        }
         if (session != null) {
             session.close();
             session = null;

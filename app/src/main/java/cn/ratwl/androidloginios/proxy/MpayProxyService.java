@@ -7,28 +7,43 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.provider.Settings;
+import android.widget.Toast;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
+import cn.ratwl.androidloginios.channel.ChannelStore;
+import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
+import cn.ratwl.androidloginios.channel.GameChannelCatalog;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ActiveProxyTarget;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
+import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 import cn.ratwl.androidloginios.ui.MainActivity;
 
 /** 本地 MPay 代理前台服务（上游 Kotlin MpayProxyService.kt 的 Java 移植）。 */
 public class MpayProxyService extends Service {
 
     public static final int DEFAULT_PORT = 18439;
+    public static final String PREFS_PROXY = "proxy_prefs";
     private static final String CHANNEL_ID = "netease_mpay_proxy";
     private static final int NOTIF_ID = 18439;
     private static final long WAKE_LOCK_TIMEOUT_MS = 15L * 60L * 1000L;
+    private static final String PREF_FLOATING_OVERLAY = "proxy_floating_overlay";
 
     private static volatile MpayProxyServer sharedServer;
     private static volatile ProxyRuntimeState runtimeState = new ProxyRuntimeState();
     private PowerManager.WakeLock wakeLock;
+    private ProxyFloatingOverlay floatingOverlay;
 
     private static synchronized MpayProxyServer getOrCreateServer(Context context) {
         if (sharedServer != null) return sharedServer;
@@ -43,6 +58,51 @@ public class MpayProxyService extends Service {
     public static ProxyRuntimeState getRuntimeState() { return runtimeState; }
 
     public static MpayProxyServer getSharedServer() { return sharedServer; }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getApplicationContext().getSharedPreferences(PREFS_PROXY, Context.MODE_PRIVATE);
+    }
+
+    /** 是否已授予「显示在其他应用上层」权限。 */
+    public static boolean hasOverlayPermission(Context context) {
+        return Settings.canDrawOverlays(context.getApplicationContext());
+    }
+
+    /** 悬浮窗防冻结开关是否已开启。 */
+    public static boolean isOverlayEnabled(Context context) {
+        return prefs(context).getBoolean(PREF_FLOATING_OVERLAY, false);
+    }
+
+    public static void setOverlayEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(PREF_FLOATING_OVERLAY, enabled).apply();
+    }
+
+    /** 跳转系统悬浮窗权限页；不可用时退回应用详情页（对齐上游 v2.0.4）。 */
+    public static void openOverlayPermissionSettings(Context context) {
+        Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + context.getPackageName()));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+        } catch (Throwable t) {
+            DeepLinkLauncher.openAppDetailsSettings(context, context.getPackageName());
+        }
+    }
+
+    /** 开关变化后，如果代理正在运行，重新进入服务以同步悬浮窗显示状态。 */
+    public static void syncOverlayIfRunning(Context context) {
+        MpayProxyServer server = sharedServer;
+        if (server == null || !server.isRunning()) {
+            return;
+        }
+        Context appCtx = context.getApplicationContext();
+        Intent intent = new Intent(appCtx, MpayProxyService.class);
+        try {
+            appCtx.startForegroundService(intent);
+        } catch (Throwable t) {
+            try { appCtx.startService(intent); } catch (Throwable ignored) {}
+        }
+    }
 
     /** 确保代理已启动并更新目标，返回监听端口。 */
     public static int ensureStarted(Context context, ActiveProxyTarget target) throws IOException {
@@ -99,15 +159,29 @@ public class MpayProxyService extends Service {
             String modeLabel = target != null ? target.mode.displayName() : "待命";
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTIF_ID, buildNotification("127.0.0.1:" + port + " · " + modeLabel + "（等待目标游戏连接）"));
+            syncOverlay(target);
         } catch (IOException e) {
             ProxyLog.add("代理服务启动失败: " + e.getMessage());
+            if (floatingOverlay != null) floatingOverlay.hide();
             publishState(new ProxyRuntimeState(false, -1, server.getActiveTarget()));
         }
         return START_STICKY;
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (floatingOverlay != null) {
+            floatingOverlay.onScreenMetricsChanged();
+        }
+    }
+
+    @Override
     public void onDestroy() {
+        if (floatingOverlay != null) {
+            floatingOverlay.hide();
+            floatingOverlay = null;
+        }
         releaseWakeLock();
         if (sharedServer != null && sharedServer.isRunning()) sharedServer.stop();
         publishState(new ProxyRuntimeState(false, -1, sharedServer != null ? sharedServer.getActiveTarget() : null));
@@ -116,6 +190,96 @@ public class MpayProxyService extends Service {
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
+
+    private ProxyFloatingOverlay ensureOverlay() {
+        if (floatingOverlay != null) {
+            return floatingOverlay;
+        }
+        floatingOverlay = new ProxyFloatingOverlay(this, new ProxyFloatingOverlay.Callback() {
+            @Override
+            public void onSwitchMode(ProxyTargetMode mode) {
+                switchModeFromOverlay(mode);
+            }
+
+            @Override
+            public void onOpenMainApp() {
+                try {
+                    Intent intent = new Intent(MpayProxyService.this, MainActivity.class);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(intent);
+                } catch (Throwable ignored) {
+                }
+            }
+
+            @Override
+            public void onStopProxy() {
+                stopProxy(MpayProxyService.this);
+            }
+        });
+        return floatingOverlay;
+    }
+
+    /** 当前游戏已登录的渠道（用于悬浮窗快捷切换，对齐上游 v2.0.4）。 */
+    private List<ChannelType> loggedInChannels(ActiveProxyTarget target) {
+        List<ChannelType> result = new ArrayList<>();
+        if (target == null) {
+            return result;
+        }
+        Set<ChannelType> supported = GameChannelCatalog.supportedChannelsFor(
+                this, target.packageName, target.detectedGameId);
+        for (ChannelType channel : ChannelType.values()) {
+            if (!supported.contains(channel)) {
+                continue;
+            }
+            if (ChannelStore.summarizeAccount(this, target.gameKey, channel).loggedIn) {
+                result.add(channel);
+            }
+        }
+        return result;
+    }
+
+    private void syncOverlay(ActiveProxyTarget target) {
+        MpayProxyServer server = sharedServer;
+        boolean running = server != null && server.isRunning();
+        if (running && isOverlayEnabled(this) && hasOverlayPermission(this)) {
+            ensureOverlay().showOrUpdate(
+                    target != null ? target.mode : ProxyTargetMode.OFFICIAL_ANDROID,
+                    loggedInChannels(target));
+        } else if (floatingOverlay != null) {
+            floatingOverlay.hide();
+        }
+    }
+
+    /** 悬浮窗内切换安卓 / iOS 官服或渠道服：实时更新代理目标、持久化选择并同步通知。 */
+    private void switchModeFromOverlay(ProxyTargetMode mode) {
+        MpayProxyServer server = sharedServer;
+        if (server == null || !server.isRunning()) {
+            return;
+        }
+        ActiveProxyTarget current = server.getActiveTarget();
+        if (current == null || current.mode == mode) {
+            return;
+        }
+        ActiveProxyTarget updated = current.withMode(mode);
+        server.updateTarget(updated);
+        try {
+            getSharedPreferences(PREFS_PROXY, MODE_PRIVATE).edit()
+                    .putString("proxy_mode_" + updated.packageName, mode.id()).apply();
+        } catch (Throwable ignored) {
+        }
+        int port = server.getPort();
+        publishState(new ProxyRuntimeState(true, port, updated));
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(NOTIF_ID, buildNotification(
+                    "127.0.0.1:" + port + " · " + mode.displayName() + "（等待目标游戏连接）"));
+        }
+        syncOverlay(updated);
+        String msg = mode instanceof ProxyTargetMode.Channel
+                ? "已切换为 " + mode.displayName() + "，游戏内点扫码登录生效"
+                : "已切换为 " + mode.displayName();
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
 
     private void startAsForeground(Notification notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

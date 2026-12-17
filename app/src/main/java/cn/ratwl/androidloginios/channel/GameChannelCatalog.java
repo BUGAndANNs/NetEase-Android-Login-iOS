@@ -35,6 +35,8 @@ public final class GameChannelCatalog {
     private static final String ASSET_FILE_NAME = "channel_catalog.json";
     private static final String CLOUD_CACHE_FILE_NAME = "channel_catalog_cloud.json";
     private static final int MAX_REMOTE_BYTES = 2 * 1024 * 1024;
+    /** 对齐上游 v2.0.4：目录同步请求的 User-Agent 使用目录版本。 */
+    private static final String CATALOG_USER_AGENT_VERSION = "2.0.4";
     public static final String DEFAULT_GITHUB_RELEASES_URL =
             "https://github.com/BUGAndANNs/NetEase-Android-Login-iOS/releases/latest";
     /** 国内网络不佳时用于镜像访问 Release 页 / 资源的前缀（可替换为其它支持 GitHub 的反代）。 */
@@ -469,7 +471,7 @@ public final class GameChannelCatalog {
             for (Map.Entry<String, String> e : endpoint.headers.entrySet()) conn.setRequestProperty(e.getKey(), e.getValue());
             conn.setRequestProperty("Accept-Encoding", "gzip");
             conn.setRequestProperty("Cache-Control", "no-cache");
-            conn.setRequestProperty("User-Agent", "netease-ios/" + cn.ratwl.androidloginios.ModuleInfo.VERSION);
+            conn.setRequestProperty("User-Agent", "netease-ios/" + CATALOG_USER_AGENT_VERSION);
             int code = conn.getResponseCode();
             InputStream rawStream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             if (rawStream == null) throw new IOException("HTTP " + code);
