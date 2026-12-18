@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -24,7 +25,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import cn.ratwl.androidloginios.R;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelAccountEntry;
@@ -35,11 +38,14 @@ import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 import cn.ratwl.androidloginios.ui.UiKit;
 
 /**
- * 代理运行期间的悬浮胶囊（上游 v2.0.4 ProxyFloatingOverlay.kt 的 Java 移植）。
+ * 代理运行期间的悬浮胶囊（上游 v2.0.5 ProxyFloatingOverlay.kt 的 Java 移植）。
  *
  * <p>以 SYSTEM_ALERT_WINDOW 显示在屏幕边缘：折叠态显示当前模式；点击展开后可快捷切换
- * 安卓 / iOS 官服、已登录渠道服、打开主界面或停止代理。同时让代理进程保持前台可见状态，
- * 降低切回游戏时被国产 ROM 后台冻结的概率。</p>
+ * 安卓 / iOS 官服、已登录渠道服、当前渠道的生效账号，打开主界面或停止代理。同时让代理
+ * 进程保持前台可见状态，降低切回游戏时被国产 ROM 后台冻结的概率。</p>
+ *
+ * <p>渠道多账号选择与上游 UI 对齐：点击已登录渠道时切换渠道并展开该渠道的账号列表；
+ * 面板内常驻「账号：昵称 N ▾」触发条，点击可展开/收起账号列表，当前账号带 ✓ 高亮。</p>
  */
 public final class ProxyFloatingOverlay {
 
@@ -76,14 +82,15 @@ public final class ProxyFloatingOverlay {
     private TextView iosChip;
     private LinearLayout channelSection;
     private LinearLayout channelGrid;
-    private LinearLayout accountPickerSection;
-    private LinearLayout accountPickerList;
-    private ScrollView accountPickerScroll;
-    private TextView accountPickerTitle;
+    private LinearLayout accountSection;
+    private TextView accountHeaderLabel;
+    private TextView accountChevron;
+    private MaxHeightScrollView accountScroll;
+    private LinearLayout accountList;
     private WindowManager.LayoutParams layoutParams;
 
     private boolean expanded;
-    private boolean accountPickerOpen;
+    private boolean accountsExpanded;
     private boolean snappedRight = true;
     private float yRatio = 0.28f;
     private ProxyTargetMode currentMode = ProxyTargetMode.OFFICIAL_ANDROID;
@@ -98,7 +105,11 @@ public final class ProxyFloatingOverlay {
 
     public void showOrUpdate(ProxyTargetMode mode, String gameKey, List<ChannelType> channels) {
         runOnMain(() -> {
-            currentMode = mode == null ? ProxyTargetMode.OFFICIAL_ANDROID : mode;
+            ProxyTargetMode next = mode == null ? ProxyTargetMode.OFFICIAL_ANDROID : mode;
+            if (!next.id().equals(currentMode.id())) {
+                accountsExpanded = false;
+            }
+            currentMode = next;
             currentGameKey = gameKey == null ? "" : gameKey;
             loggedInChannels = channels == null ? new ArrayList<>() : new ArrayList<>(channels);
             if (!Settings.canDrawOverlays(context)) {
@@ -130,6 +141,9 @@ public final class ProxyFloatingOverlay {
                 lp.x = clamp(lp.x, marginX, Math.max(marginX, size[0] - view.getWidth() - marginX));
             } else {
                 lp.x = snappedRight ? Math.max(marginX, size[0] - view.getWidth() - marginX) : marginX;
+            }
+            if (accountScroll != null) {
+                accountScroll.requestLayout();
             }
             updateLayoutSafely(view, lp);
             view.post(() -> clampToScreen(!expanded));
@@ -257,13 +271,14 @@ public final class ProxyFloatingOverlay {
         iosChip = null;
         channelSection = null;
         channelGrid = null;
-        accountPickerSection = null;
-        accountPickerList = null;
-        accountPickerScroll = null;
-        accountPickerTitle = null;
+        accountSection = null;
+        accountHeaderLabel = null;
+        accountChevron = null;
+        accountScroll = null;
+        accountList = null;
         layoutParams = null;
         expanded = false;
-        accountPickerOpen = false;
+        accountsExpanded = false;
         if (view != null && windowManager != null) {
             try {
                 windowManager.removeView(view);
@@ -275,10 +290,7 @@ public final class ProxyFloatingOverlay {
     private void setExpandedInternal(boolean expand) {
         expanded = expand;
         if (!expand) {
-            // 收起时回到主面板，避免下次展开仍停留在账号列表
-            accountPickerOpen = false;
-            if (accountPickerSection != null) accountPickerSection.setVisibility(View.GONE);
-            if (channelSection != null) channelSection.setVisibility(View.VISIBLE);
+            accountsExpanded = false;
         }
         if (pillContainer != null) pillContainer.setVisibility(expand ? View.GONE : View.VISIBLE);
         if (panelContainer != null) panelContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
@@ -302,6 +314,7 @@ public final class ProxyFloatingOverlay {
         styleModeChip(androidChip, currentMode == ProxyTargetMode.OFFICIAL_ANDROID);
         styleModeChip(iosChip, currentMode == ProxyTargetMode.OFFICIAL_IOS);
         rebuildChannelChipsInternal();
+        rebuildAccountSelectorInternal();
     }
 
     private void applyModeIcon(ImageView icon, ProxyTargetMode mode) {
@@ -365,18 +378,21 @@ public final class ProxyFloatingOverlay {
         for (int i = 0; i < loggedInChannels.size(); i += cols) {
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             if (i > 0) {
-                LinearLayout.LayoutParams rowLp = (LinearLayout.LayoutParams) row.getLayoutParams();
                 rowLp.topMargin = dp(6);
             }
+            row.setLayoutParams(rowLp);
             for (int c = 0; c < cols; c++) {
                 final ChannelType ch = i + c < loggedInChannels.size()
                         ? loggedInChannels.get(i + c) : null;
                 if (ch != null) {
-                    TextView chip = buildActionTextView(ch.shortName);
-                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                    // 与上游一致：渠道胶囊内边距 8/6、单行居中、加粗 11.5sp
+                    TextView chip = UiKit.text(context, ch.shortName, 11.5f, COLOR_MUTED_TEXT, true);
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setPadding(dp(8), dp(6), dp(8), dp(6));
+                    chip.setMaxLines(1);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                     if (c < cols - 1) lp.rightMargin = dp(6);
@@ -396,7 +412,10 @@ public final class ProxyFloatingOverlay {
         }
     }
 
-    /** 点击已登录渠道：多账号时展开账号选择列表，单账号时直接切换。 */
+    /**
+     * 点击已登录渠道：单账号直接切换并收起；多账号先切到该渠道，再展开内联账号列表，
+     * 选完账号后收起（对齐上游 ChannelDetailBar 的账号区样式）。
+     */
     private void onChannelChosen(final ChannelType channel) {
         ChannelAccountSummary summary = ChannelStore.summarizeAccount(context, currentGameKey, channel);
         List<ChannelAccountEntry> accounts = summary == null ? null : summary.accounts;
@@ -405,81 +424,146 @@ public final class ProxyFloatingOverlay {
             setExpandedInternal(false);
             return;
         }
-        showAccountPicker(channel, accounts, summary.activeKey);
+        callback.onSwitchMode(new ProxyTargetMode.Channel(channel));
+        accountsExpanded = true;
+        refreshContentInternal();
+        if (rootView != null) {
+            rootView.post(() -> clampToScreen(false));
+        }
     }
 
-    /** 在面板内切换到「选择账号」视图，列出该渠道已保存的所有账号。 */
-    private void showAccountPicker(final ChannelType channel, List<ChannelAccountEntry> accounts,
-                                   String activeKey) {
-        accountPickerOpen = true;
-        if (channelSection != null) channelSection.setVisibility(View.GONE);
-        if (accountPickerSection != null) accountPickerSection.setVisibility(View.VISIBLE);
-        if (accountPickerTitle != null) {
-            accountPickerTitle.setText(channel.displayName + " · " + accounts.size() + " 个账号");
+    /**
+     * 内联账号选择区：当前模式是已登录渠道且账号数 > 1 时显示「账号：昵称 N ▾」触发条，
+     * 展开后列出该渠道的全部账号；当前账号带 ✓ 并按品牌蓝高亮，点击其它账号即切换并收起。
+     */
+    private void rebuildAccountSelectorInternal() {
+        if (accountSection == null || accountHeaderLabel == null || accountChevron == null
+                || accountScroll == null || accountList == null) {
+            return;
         }
-        if (accountPickerList != null) {
-            accountPickerList.removeAllViews();
-            final TextView[] activeRowRef = new TextView[1];
-            for (int idx = 0; idx < accounts.size(); idx++) {
-                final ChannelAccountEntry entry = accounts.get(idx);
-                boolean active = entry.key != null && entry.key.equals(activeKey);
-                String label = (entry.nick == null || entry.nick.trim().isEmpty())
-                        ? "账号 " + maskId(entry.uid) : entry.nick.trim();
-                if (entry.uid != null && !entry.uid.trim().isEmpty()
-                        && !label.equals(entry.uid.trim())) {
-                    label = label + " · " + maskId(entry.uid);
-                }
-                if (active) label = label + "  ✓";
-                TextView row = buildActionTextView(label);
-                row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-                row.setSingleLine(true);
-                row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                row.setPadding(dp(12), dp(7), dp(12), dp(7));
-                row.setMinHeight(dp(36));
-                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                if (idx > 0) rowLp.topMargin = dp(5);
-                row.setLayoutParams(rowLp);
-                styleModeChip(row, active);
-                row.setOnClickListener(v -> {
-                    callback.onSwitchChannelAccount(channel, entry.key);
-                    setExpandedInternal(false);
-                });
-                accountPickerList.addView(row);
-                if (active) activeRowRef[0] = row;
-            }
-            // 账号多时限制列表高度，避免悬浮窗超出屏幕；常显滚动条提示还能继续滑
-            if (accountPickerScroll != null) {
-                int[] size = screenSize();
-                int maxH = Math.max(dp(160), (int) (size[1] * 0.5f));
-                if (accounts.size() > 6) {
-                    accountPickerScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT, maxH));
-                } else {
-                    accountPickerScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT));
-                }
-                accountPickerScroll.post(() -> {
-                    if (accountPickerScroll == null) return;
-                    if (activeRowRef[0] != null) {
-                        accountPickerScroll.scrollTo(0, Math.max(0, activeRowRef[0].getTop() - dp(3)));
-                    } else {
-                        accountPickerScroll.scrollTo(0, 0);
-                    }
-                });
+        ChannelType activeChannel = currentMode instanceof ProxyTargetMode.Channel
+                ? ((ProxyTargetMode.Channel) currentMode).channelType : null;
+        ChannelAccountSummary summary = activeChannel == null
+                ? null : ChannelStore.summarizeAccount(context, currentGameKey, activeChannel);
+        List<ChannelAccountEntry> accounts = summary == null || summary.accounts == null
+                ? new ArrayList<ChannelAccountEntry>() : summary.accounts;
+
+        if (activeChannel == null || accounts.size() <= 1) {
+            accountSection.setVisibility(View.GONE);
+            accountsExpanded = false;
+            accountScroll.setVisibility(View.GONE);
+            accountList.removeAllViews();
+            return;
+        }
+        accountSection.setVisibility(View.VISIBLE);
+
+        ChannelAccountEntry activeEntry = null;
+        for (ChannelAccountEntry entry : accounts) {
+            if (entry.key != null && entry.key.equals(summary.activeKey)) {
+                activeEntry = entry;
+                break;
             }
         }
-        if (rootView != null) rootView.post(() -> clampToScreen(false));
+        if (activeEntry == null) {
+            activeEntry = accounts.get(0);
+        }
+        accountHeaderLabel.setText("账号：" + accountDisplayName(activeEntry));
+        accountChevron.setText(accounts.size() + (accountsExpanded ? " ▴" : " ▾"));
+
+        if (!accountsExpanded) {
+            accountScroll.setVisibility(View.GONE);
+            accountList.removeAllViews();
+            return;
+        }
+        accountScroll.setVisibility(View.VISIBLE);
+        accountList.removeAllViews();
+
+        // 重名账号追加尾标区分（与上游一致：取 uid / key 末 4 位）
+        final Map<String, Integer> nickCounts = new HashMap<>();
+        for (ChannelAccountEntry entry : accounts) {
+            String name = accountDisplayName(entry);
+            Integer count = nickCounts.get(name);
+            nickCounts.put(name, count == null ? 1 : count + 1);
+        }
+        final ChannelAccountEntry activeFinal = activeEntry;
+        final ChannelType channelFinal = activeChannel;
+        for (int idx = 0; idx < accounts.size(); idx++) {
+            final ChannelAccountEntry entry = accounts.get(idx);
+            final boolean current = entry == activeFinal
+                    || (entry.key != null && entry.key.equals(activeFinal.key));
+            String name = accountDisplayName(entry);
+            String tail = "";
+            Integer count = nickCounts.get(name);
+            if (count != null && count > 1) {
+                String t = tailOf(entry);
+                if (!t.isEmpty()) {
+                    tail = " (…" + t + ")";
+                }
+            }
+            String label = (current ? "✓ " : "") + name + tail;
+            TextView item = UiKit.text(context, label, 11.5f, COLOR_MUTED_TEXT, current);
+            item.setSingleLine(true);
+            item.setEllipsize(TextUtils.TruncateAt.END);
+            item.setPadding(dp(9), dp(6), dp(9), dp(6));
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (idx > 0) {
+                itemLp.topMargin = dp(4);
+            }
+            item.setLayoutParams(itemLp);
+            styleModeChip(item, current);
+            item.setOnClickListener(v -> {
+                if (!current) {
+                    callback.onSwitchChannelAccount(channelFinal, entry.key);
+                }
+                setExpandedInternal(false);
+            });
+            accountList.addView(item);
+        }
+        accountScroll.scrollTo(0, 0);
+        accountScroll.requestLayout();
     }
 
-    /** 从「选择账号」视图返回主面板。 */
-    private void closeAccountPicker() {
-        accountPickerOpen = false;
-        if (accountPickerSection != null) accountPickerSection.setVisibility(View.GONE);
-        if (channelSection != null) channelSection.setVisibility(View.VISIBLE);
-        rebuildChannelChipsInternal();
-        if (rootView != null) rootView.post(() -> clampToScreen(false));
+    private static String accountDisplayName(ChannelAccountEntry entry) {
+        if (entry == null) {
+            return "已登录";
+        }
+        String nick = entry.nick == null ? "" : entry.nick.trim();
+        if (!nick.isEmpty()) {
+            return nick;
+        }
+        String uid = entry.uid == null ? "" : entry.uid.trim();
+        return uid.isEmpty() ? "已登录" : maskId(uid);
+    }
+
+    /** 重名账号尾标：优先 uid，其次账号 key，取末 4 位。 */
+    private static String tailOf(ChannelAccountEntry entry) {
+        if (entry == null) {
+            return "";
+        }
+        String base = entry.uid == null ? "" : entry.uid.trim();
+        if (base.isEmpty()) {
+            base = entry.key == null ? "" : entry.key.trim();
+        }
+        if (base.isEmpty()) {
+            return "";
+        }
+        return base.length() <= 4 ? base : base.substring(base.length() - 4);
+    }
+
+    /** 账号列表限高：竖屏最多 220dp、横屏最多 128dp，并按屏幕剩余高度收紧（对齐上游）。 */
+    private int computeAccountListMaxHeight() {
+        int[] size = screenSize();
+        boolean landscape = size[0] > size[1];
+        int channelRows = 0;
+        if (!loggedInChannels.isEmpty()) {
+            int cols = loggedInChannels.size() <= 2 ? loggedInChannels.size() : 3;
+            channelRows = (loggedInChannels.size() + cols - 1) / cols;
+        }
+        int reserved = dp(200) + channelRows * dp(36);
+        int available = Math.max(dp(72), size[1] - reserved);
+        int cap = landscape ? dp(128) : dp(220);
+        return Math.min(available, cap);
     }
 
     private static String maskId(String id) {
@@ -487,6 +571,20 @@ public final class ProxyFloatingOverlay {
         String v = id.trim();
         if (v.length() <= 6) return v;
         return v.substring(0, 3) + "***" + v.substring(v.length() - 3);
+    }
+
+    /** 按内容自适应高度、但不超过最大值的滚动容器（上游 MaxHeightScrollView 移植）。 */
+    private final class MaxHeightScrollView extends ScrollView {
+        MaxHeightScrollView(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int maxPx = Math.max(1, computeAccountListMaxHeight());
+            int clampedSpec = MeasureSpec.makeMeasureSpec(maxPx, MeasureSpec.AT_MOST);
+            super.onMeasure(widthMeasureSpec, clampedSpec);
+        }
     }
 
     private void clampToScreen(boolean snapEdge) {
@@ -545,9 +643,9 @@ public final class ProxyFloatingOverlay {
         panel.setPadding(dp(12), dp(10), dp(12), dp(10));
         panel.setElevation(dp(6));
         panel.setBackground(roundedBg(COLOR_SURFACE_PANEL, dp(16), COLOR_BORDER));
-        // 固定上限宽度：账号昵称很长时省略号截断，不会把悬浮面板撑变形
+        // 与上游一致保持窄面板：最长 240dp，超长账号昵称省略号截断，不会把悬浮面板撑变形
         int[] screen = screenSize();
-        int panelWidth = Math.min(dp(300), Math.max(dp(220), screen[0] - dp(24)));
+        int panelWidth = Math.min(dp(240), Math.max(dp(200), screen[0] - dp(24)));
         panel.setLayoutParams(new FrameLayout.LayoutParams(
                 panelWidth, FrameLayout.LayoutParams.WRAP_CONTENT));
 
@@ -570,7 +668,7 @@ public final class ProxyFloatingOverlay {
         titleLp.rightMargin = dp(10);
         header.addView(panelTitle, titleLp);
 
-        TextView collapse = UiKit.text(context, "收起", 11.5f, COLOR_MUTED_TEXT, true);
+        TextView collapse = UiKit.text(context, "收起", 11.5f, COLOR_MUTED_TEXT, false);
         collapse.setPadding(dp(8), dp(4), dp(8), dp(4));
         collapse.setBackground(roundedBg(COLOR_CHIP_IDLE, dp(8), null));
         collapse.setOnClickListener(v -> setExpandedInternal(false));
@@ -610,41 +708,58 @@ public final class ProxyFloatingOverlay {
         channelSection.addView(channelGrid);
         panel.addView(channelSection);
 
-        // 账号选择视图：点击多渠道的渠道服时替换「已登录渠道」区域
-        accountPickerSection = new LinearLayout(context);
-        accountPickerSection.setOrientation(LinearLayout.VERTICAL);
-        accountPickerSection.setVisibility(View.GONE);
-        accountPickerSection.setLayoutParams(rowParams(8));
-        LinearLayout pickerHeader = new LinearLayout(context);
-        pickerHeader.setOrientation(LinearLayout.HORIZONTAL);
-        pickerHeader.setGravity(Gravity.CENTER_VERTICAL);
-        pickerHeader.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView back = UiKit.text(context, "‹ 返回", 11f, COLOR_MUTED_TEXT, true);
-        back.setPadding(dp(2), dp(2), dp(8), dp(2));
-        back.setOnClickListener(v -> closeAccountPicker());
-        pickerHeader.addView(back, UiKit.wrapWrap());
-        accountPickerTitle = UiKit.text(context, "选择账号", 10.5f, COLOR_MUTED_TEXT, false);
-        LinearLayout.LayoutParams pickerTitleLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        accountPickerTitle.setLayoutParams(pickerTitleLp);
-        pickerHeader.addView(accountPickerTitle);
-        accountPickerSection.addView(pickerHeader);
+        // 内联账号选择区（上游 v2.0.5 样式）：触发条 + 可展开账号列表
+        accountSection = new LinearLayout(context);
+        accountSection.setOrientation(LinearLayout.VERTICAL);
+        accountSection.setVisibility(View.GONE);
+        accountSection.setLayoutParams(rowParams(8));
 
-        ScrollView pickerScroll = new ScrollView(context);
-        accountPickerScroll = pickerScroll;
-        pickerScroll.setVerticalScrollBarEnabled(true);
-        pickerScroll.setScrollbarFadingEnabled(false);
-        pickerScroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
-        pickerScroll.setLayoutParams(new LinearLayout.LayoutParams(
+        LinearLayout accountTrigger = new LinearLayout(context);
+        accountTrigger.setOrientation(LinearLayout.HORIZONTAL);
+        accountTrigger.setGravity(Gravity.CENTER_VERTICAL);
+        accountTrigger.setPadding(dp(9), dp(6), dp(9), dp(6));
+        accountTrigger.setBackground(roundedBg(COLOR_CHIP_IDLE, dp(10), COLOR_BORDER));
+        accountTrigger.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        accountPickerList = new LinearLayout(context);
-        accountPickerList.setOrientation(LinearLayout.VERTICAL);
-        accountPickerList.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        pickerScroll.addView(accountPickerList);
-        accountPickerSection.addView(pickerScroll);
-        panel.addView(accountPickerSection);
+        accountTrigger.setOnClickListener(v -> {
+            accountsExpanded = !accountsExpanded;
+            rebuildAccountSelectorInternal();
+            if (rootView != null) {
+                rootView.post(() -> clampToScreen(false));
+            }
+        });
+
+        accountHeaderLabel = UiKit.text(context, "", 11.5f, Color.WHITE, true);
+        accountHeaderLabel.setSingleLine(true);
+        accountHeaderLabel.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.rightMargin = dp(6);
+        accountTrigger.addView(accountHeaderLabel, labelLp);
+
+        accountChevron = UiKit.text(context, "", 11f, COLOR_MUTED_TEXT, false);
+        accountChevron.setSingleLine(true);
+        accountTrigger.addView(accountChevron, UiKit.wrapWrap());
+
+        accountScroll = new MaxHeightScrollView(context);
+        accountScroll.setVisibility(View.GONE);
+        accountScroll.setVerticalScrollBarEnabled(true);
+        accountScroll.setScrollbarFadingEnabled(false);
+        accountScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        scrollLp.topMargin = dp(5);
+        accountScroll.setLayoutParams(scrollLp);
+
+        accountList = new LinearLayout(context);
+        accountList.setOrientation(LinearLayout.VERTICAL);
+        accountList.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        accountScroll.addView(accountList);
+
+        accountSection.addView(accountTrigger);
+        accountSection.addView(accountScroll);
+        panel.addView(accountSection);
 
         LinearLayout actionRow = new LinearLayout(context);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);

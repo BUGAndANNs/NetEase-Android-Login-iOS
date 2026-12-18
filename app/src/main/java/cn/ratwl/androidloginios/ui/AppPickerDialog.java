@@ -166,8 +166,11 @@ public final class AppPickerDialog {
         list.setDividerHeight(0);
         list.setVerticalScrollBarEnabled(false);
         list.setAdapter(adapter);
+        // 列表高度随屏幕高度伸缩：小屏 / 横屏不超出弹窗可视范围
+        int listHeightDp = Math.max(150,
+                Math.min(380, Math.round(UiKit.screenHeightDp(activity) * 0.40f)));
         listHolder.addView(list, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(activity, 380)));
+                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(activity, listHeightDp)));
 
         emptyView = UiKit.text(activity, "正在读取本机已安装应用…", 12f, palette.textDim, false);
         emptyView.setGravity(Gravity.CENTER);
@@ -190,23 +193,17 @@ public final class AppPickerDialog {
         closeRow.addView(close);
         root.addView(closeRow, UiKit.matchWrap());
 
-        dialog.setContentView(root);
+        UiKit.setDialogContent(dialog, root);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(0x00000000));
-            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT);
             window.setGravity(Gravity.CENTER);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
     }
 
     public void show() {
-        dialog.show();
-        Window window = dialog.getWindow();
-        if (window != null) {
-            int width = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.92f);
-            window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-        }
+        UiKit.showDialogAdaptive(dialog);
     }
 
     public void dismiss() {

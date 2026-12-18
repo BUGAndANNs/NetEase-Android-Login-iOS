@@ -131,7 +131,6 @@ public class ProxyActivity extends Activity {
         super.onCreate(savedInstanceState);
         p = Palette.of(this);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        applyWindowChrome();
 
         ProxyLog.setListener(entries -> main.post(this::renderLogs));
 
@@ -187,39 +186,35 @@ public class ProxyActivity extends Activity {
         super.onDestroy();
     }
 
-    private void applyWindowChrome() {
-        Window window = getWindow();
-        // 透明状态栏：让渐变背景延伸到状态栏后面，内容由根布局 padding 下移避开
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(p.bg);
-        View decor = window.getDecorView();
-        int flags = decor.getSystemUiVisibility();
-        if (p.dark) {
-            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        } else {
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        }
-        decor.setSystemUiVisibility(flags);
-    }
-
     // ==================================================================
     // 布局
     // ==================================================================
 
     private void buildUi() {
+        boolean compact = UiKit.isCompactHeight(this);
+        UiKit.setVerticalScale(compact ? 0.6f : 1f);
         FrameLayout root = new FrameLayout(this);
         root.setBackground(UiKit.verticalGradient(this,
                 p.dark ? 0xFF16233C : 0xFFE7F0FF, p.bg, 0f));
-        // 状态栏透明，为内容预留状态栏高度，避免标题被时间/电量栏压住
-        root.setPadding(0, UiKit.statusBarHeight(this), 0, 0);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
 
+        FrameLayout wrap = new FrameLayout(this);
         LinearLayout content = UiKit.column(this);
-        int padH = UiKit.dp(this, 15);
-        content.setPadding(padH, UiKit.dp(this, 16), padH, UiKit.dp(this, 30));
+        int padH = UiKit.dp(this, compact ? 10 : 15);
+        content.setPadding(padH, UiKit.dp(this, compact ? 8 : 16),
+                padH, UiKit.dp(this, compact ? 14 : 30));
+        int widthDp = UiKit.screenWidthDp(this);
+        int maxContentDp = widthDp >= 840 ? 1040 : (widthDp >= 600 ? 760 : -1);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
+                maxContentDp > 0 ? Math.min(UiKit.dp(this, maxContentDp), screenW)
+                        : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        contentLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        wrap.addView(content, contentLp);
 
         content.addView(buildHeaderCard(), UiKit.matchWrap());
         content.addView(UiKit.spacer(this, 12));
@@ -231,10 +226,11 @@ public class ProxyActivity extends Activity {
         content.addView(UiKit.spacer(this, 12));
         content.addView(buildStatusCard(), UiKit.matchWrap());
 
-        scroll.addView(content, new ScrollView.LayoutParams(
+        scroll.addView(wrap, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        UiKit.setupEdgeToEdge(this, p.dark, root, 0, 0, 0);
         setContentView(root);
     }
 
@@ -1077,12 +1073,10 @@ public class ProxyActivity extends Activity {
 
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setContentView(root);
+        UiKit.setDialogContent(dialog, root);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT);
             window.setGravity(Gravity.CENTER);
         }
         qrDialog = dialog;
@@ -1099,12 +1093,7 @@ public class ProxyActivity extends Activity {
                 qrDialog = null;
             }
         });
-        dialog.show();
-        Window shownWindow = dialog.getWindow();
-        if (shownWindow != null) {
-            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
-            shownWindow.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-        }
+        UiKit.showDialogAdaptive(dialog);
 
         new Thread(new Runnable() {
             @Override
@@ -1312,12 +1301,10 @@ public class ProxyActivity extends Activity {
 
         final Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setContentView(root);
+        UiKit.setDialogContent(dialog, root);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT);
             window.setGravity(Gravity.CENTER);
         }
         TextView ok = UiKit.text(this, "知道了", 13f, p.onPrimary, true);
@@ -1327,12 +1314,7 @@ public class ProxyActivity extends Activity {
                 UiKit.dp(this, 12), UiKit.dp(this, 9));
         ok.setOnClickListener(v -> dialog.dismiss());
         root.addView(ok, UiKit.matchWrap());
-        dialog.show();
-        Window shownWindow = dialog.getWindow();
-        if (shownWindow != null) {
-            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
-            shownWindow.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-        }
+        UiKit.showDialogAdaptive(dialog);
     }
 
     // ==================================================================

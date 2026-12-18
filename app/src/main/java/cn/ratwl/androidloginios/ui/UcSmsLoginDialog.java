@@ -158,8 +158,10 @@ public final class UcSmsLoginDialog {
             accountsScroll.setVerticalScrollBarEnabled(false);
             accountsScroll.addView(accountsList, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            int accountsH = Math.max(72,
+                    Math.min(180, Math.round(UiKit.screenHeightDp(activity) * 0.22f)));
             scrollLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(activity, 60));
+                    ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(activity, accountsH));
             scrollLp.topMargin = UiKit.dp(activity, 8);
             accountBox.addView(accountsScroll, scrollLp);
             root.addView(accountBox, UiKit.matchWrap());
@@ -186,12 +188,10 @@ public final class UcSmsLoginDialog {
 
             dialog = new Dialog(activity);
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            dialog.setContentView(root);
+            UiKit.setDialogContent(dialog, root);
             Window window = dialog.getWindow();
             if (window != null) {
                 window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.WRAP_CONTENT);
                 window.setGravity(Gravity.CENTER);
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             }
@@ -200,12 +200,7 @@ public final class UcSmsLoginDialog {
                 ticker = null;
                 busy = false;
             });
-            dialog.show();
-            Window shown = dialog.getWindow();
-            if (shown != null) {
-                int width = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.9f);
-                shown.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-            }
+            UiKit.showDialogAdaptive(dialog);
             updateButtons();
         }
 

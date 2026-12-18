@@ -111,8 +111,8 @@ public final class ChannelWebLoginActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
-        // 状态栏透明，为内容预留状态栏高度，避免顶部标题被时间/电量栏压住
-        root.setPadding(0, UiKit.statusBarHeight(this), 0, 0);
+        // 统一全面屏 + 安全区：状态栏 / 底部导航栏 / 挖孔均按实际 Insets 留白
+        UiKit.setupEdgeToEdge(this, false, root, 0, 0, 0);
 
         root.addView(buildBrandHeader(channelWebTitle()), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

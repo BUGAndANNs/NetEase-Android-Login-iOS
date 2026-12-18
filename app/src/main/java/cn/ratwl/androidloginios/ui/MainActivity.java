@@ -60,10 +60,17 @@ public class MainActivity extends Activity {
     private static final int REQ_DIRECTORY = 0x51;
     private static final String QQ_GROUP_URL = "https://qm.qq.com/q/BQLKJtgX7M";
     private static final String QQ_CHANNEL_URL = "https://pd.qq.com/s/fz4iw2o5c";
+    /** 记住上次停留在哪个 Tab（首次安装无记录时默认「渠道服 / 代理」）。 */
+    private static final String PREFS_UI = "ui_prefs";
+    private static final String PREF_LAST_TAB = "last_tab";
+    private static final int DEFAULT_TAB = 1;
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private Palette p;
+    private LinearLayout contentColumn;
+    private LinearLayout leftColumn;
+    private LinearLayout rightColumn;
     private MpayBridgeSession session;
     /** 经典模式准备窗口的临时悬浮提示（上游 v2.0.4）。 */
     private ClassicPrepareOverlay classicOverlay;
@@ -95,7 +102,7 @@ public class MainActivity extends Activity {
     private LinearLayout panelModule;
     private ScrollView mainScroll;
     private ProxyFragment proxyFragment;
-    private int currentTab = 0; // 0=iOS 登录, 1=渠道服/代理, 2=模块/版本
+    private int currentTab = 1; // 0=iOS 登录, 1=渠道服/代理, 2=模块/版本；启动默认显示渠道服/代理
     private LinearLayout gameCard;
     private LinearLayout banner;
     private LinearLayout optionStandard;
@@ -120,14 +127,18 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         p = Palette.of(this);
-        applyWindowChrome();
 
         // 打开 App 即放开配置读取权限，避免开关写入后游戏进程读不到（无需手动拨开关）
         ModuleConfig.ensureReadable(this);
 
         MpayBridgeSession.cleanup(this);
+        if (savedInstanceState == null) {
+            // 冷启动时清掉上次运行遗留的「已发送 / 待核对 / 失败」状态，避免没启动游戏就显示上次结果
+            clearStaleBridgeState();
+        }
         restoreSelectedGame();
         restoreDirectoryState(savedInstanceState);
+        currentTab = restoreLastTab();
         buildUi();
         if (directorySpec != null) {
             showMessage("目录授权流程已中断，请重新点击「授权」。", StatusTone.WARNING);
@@ -136,6 +147,22 @@ public class MainActivity extends Activity {
         renderAll();
         loadInstalledApps();
         checkForAppUpdate(false);
+    }
+
+    /** 冷启动清理上次会话遗留的准备结果状态（保留已选游戏、各游戏开关等配置）。 */
+    private void clearStaleBridgeState() {
+        SharedPreferences prefs = BridgePrefs.get(this);
+        String state = prefs.getString(BridgePrefs.KEY_STATE, "");
+        if (state == null || state.isEmpty()) {
+            return;
+        }
+        prefs.edit()
+                .remove(BridgePrefs.KEY_STATE)
+                .remove(BridgePrefs.KEY_STATE_PACKAGE)
+                .remove(BridgePrefs.KEY_LAST_ERROR)
+                .remove(BridgePrefs.KEY_OPERATION)
+                .remove(BridgePrefs.KEY_COMPLETED_OPERATION)
+                .apply();
     }
 
     private void restoreDirectoryState(Bundle savedInstanceState) {
@@ -191,6 +218,8 @@ public class MainActivity extends Activity {
         if (classicOverlay != null) {
             classicOverlay.onScreenMetricsChanged(newConfig);
         }
+        // 旋转 / 折叠屏展开 / 分屏调整：按新宽高切换单栏双栏与紧凑间距
+        applyResponsiveLayout();
     }
 
     @Override
@@ -227,70 +256,115 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void applyWindowChrome() {
-        Window window = getWindow();
-        // 透明状态栏：让渐变背景延伸到状态栏后面，内容由根布局 padding 下移避开
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(p.bg);
-        View decor = window.getDecorView();
-        int flags = decor.getSystemUiVisibility();
-        if (p.dark) {
-            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        } else {
-            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        }
-        decor.setSystemUiVisibility(flags);
-    }
-
     // ==================================================================
     // 布局
     // ==================================================================
 
     private void buildUi() {
+        boolean compact = UiKit.isCompactHeight(this);
+        UiKit.setVerticalScale(compact ? 0.6f : 1f);
+
         FrameLayout root = new FrameLayout(this);
         root.setBackground(UiKit.verticalGradient(this,
                 p.dark ? 0xFF16233C : 0xFFE7F0FF, p.bg, 0f));
-        // 状态栏透明，为内容预留状态栏高度，避免标题被时间/电量栏压住
-        root.setPadding(0, UiKit.statusBarHeight(this), 0, 0);
 
         ScrollView scroll = new ScrollView(this);
         mainScroll = scroll;
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
 
-        LinearLayout content = UiKit.column(this);
-        int padH = UiKit.dp(this, 15);
-        content.setPadding(padH, UiKit.dp(this, 16), padH, UiKit.dp(this, 30));
+        // 居中容器：限制最大内容宽度（手机满宽 / 中宽 760dp / 宽屏 1040dp）
+        FrameLayout contentWrap = new FrameLayout(this);
+        contentColumn = UiKit.column(this);
+        FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        contentLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        contentWrap.addView(contentColumn, contentLp);
 
-        content.addView(buildHeader(), UiKit.matchWrap());
-        content.addView(UiKit.spacer(this, 14));
-        content.addView(buildSegment(), UiKit.matchWrap());
-        content.addView(UiKit.spacer(this, 14));
+        // 左列：头部 + 游戏卡 + 三段切换；右列：当前 Tab 面板。窄屏上下堆叠，宽屏左右双栏
+        leftColumn = UiKit.column(this);
+        leftColumn.addView(buildHeader(), UiKit.matchWrap());
+        leftColumn.addView(UiKit.spacer(this, 14));
+        leftColumn.addView(buildSegment(), UiKit.matchWrap());
 
+        rightColumn = UiKit.column(this);
         panelIos = buildIosPanel();
-        content.addView(panelIos, UiKit.matchWrap());
+        panelIos.setVisibility(currentTab == 0 ? View.VISIBLE : View.GONE);
+        rightColumn.addView(panelIos, UiKit.matchWrap());
 
         // 代理面板与 iOS 面板同处一个滚动容器、共用顶部游戏卡与三段切换（不再整屏覆盖）
         panelProxy = new FrameLayout(this);
         panelProxy.setId(View.generateViewId());
-        panelProxy.setVisibility(View.GONE);
-        content.addView(panelProxy, UiKit.matchWrap());
+        panelProxy.setVisibility(currentTab == 1 ? View.VISIBLE : View.GONE);
+        rightColumn.addView(panelProxy, UiKit.matchWrap());
 
         panelModule = buildModulePanel();
-        panelModule.setVisibility(View.GONE);
-        content.addView(panelModule, UiKit.matchWrap());
+        panelModule.setVisibility(currentTab == 2 ? View.VISIBLE : View.GONE);
+        rightColumn.addView(panelModule, UiKit.matchWrap());
 
-        scroll.addView(content, new ScrollView.LayoutParams(
+        contentColumn.addView(leftColumn, UiKit.matchWrap());
+        contentColumn.addView(rightColumn, UiKit.matchWrap());
+
+        scroll.addView(contentWrap, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        UiKit.setupEdgeToEdge(this, p.dark, root, 0, 0, 0);
 
         proxyFragment = new ProxyFragment();
         getFragmentManager().beginTransaction()
                 .add(panelProxy.getId(), proxyFragment, "proxy")
                 .commit();
 
+        applyResponsiveLayout();
         setContentView(root);
+    }
+
+    /** 按当前屏幕尺寸应用单栏 / 宽屏双栏、最大内容宽度、短横屏紧凑间距。 */
+    private void applyResponsiveLayout() {
+        if (contentColumn == null || leftColumn == null || rightColumn == null) {
+            return;
+        }
+        int widthDp = UiKit.screenWidthDp(this);
+        boolean wide = widthDp >= 700;
+        boolean compact = UiKit.isCompactHeight(this);
+        UiKit.setVerticalScale(compact ? 0.6f : 1f);
+
+        int padH = UiKit.dp(this, compact ? 10 : 15);
+        int padTop = UiKit.dp(this, compact ? 8 : 16);
+        int padBottom = UiKit.dp(this, compact ? 14 : 30);
+        contentColumn.setPadding(padH, padTop, padH, padBottom);
+
+        int maxContentDp = widthDp >= 840 ? 1040 : (widthDp >= 600 ? 760 : -1);
+        ViewGroup.LayoutParams raw = contentColumn.getLayoutParams();
+        if (raw instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            lp.width = maxContentDp > 0
+                    ? Math.min(UiKit.dp(this, maxContentDp), screenW)
+                    : ViewGroup.LayoutParams.MATCH_PARENT;
+            contentColumn.setLayoutParams(lp);
+        }
+
+        contentColumn.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                wide ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                wide ? 0.9f : 0f);
+        leftColumn.setLayoutParams(leftLp);
+
+        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
+                wide ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                wide ? 1.1f : 0f);
+        if (wide) {
+            rightLp.leftMargin = UiKit.dp(this, 16);
+        } else {
+            rightLp.topMargin = UiKit.dp(this, compact ? 10 : 14);
+        }
+        rightColumn.setLayoutParams(rightLp);
+        contentColumn.requestLayout();
     }
 
     /** 供内嵌代理面板读取宿主当前选中的游戏（经典模式与代理模式共用一张游戏卡）。 */
@@ -414,9 +488,9 @@ public class MainActivity extends Activity {
         int pad = UiKit.dp(this, 4);
         bar.setPadding(pad, pad, pad, pad);
 
-        segmentIos = segmentTab("iOS 登录", true);
-        segmentProxy = segmentTab("渠道服 / 代理", false);
-        segmentModule = segmentTab("模块 / 版本", false);
+        segmentIos = segmentTab("iOS 登录", currentTab == 0);
+        segmentProxy = segmentTab("渠道服 / 代理", currentTab == 1);
+        segmentModule = segmentTab("模块 / 版本", currentTab == 2);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 0, UiKit.dp(this, 36), 1f);
         bar.addView(segmentIos, params);
@@ -439,9 +513,20 @@ public class MainActivity extends Activity {
         return tab;
     }
 
+    /** 读取上次停留的 Tab；首次安装或数据异常时回落到「渠道服 / 代理」。 */
+    private int restoreLastTab() {
+        int saved = getSharedPreferences(PREFS_UI, MODE_PRIVATE).getInt(PREF_LAST_TAB, DEFAULT_TAB);
+        return (saved >= 0 && saved <= 2) ? saved : DEFAULT_TAB;
+    }
+
+    private void persistTab(int tab) {
+        getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit().putInt(PREF_LAST_TAB, tab).apply();
+    }
+
     /** 三态切换：0=iOS 登录, 1=渠道服/代理, 2=模块/版本。代理页为同页面内嵌面板。 */
     private void switchTab(int tab) {
         currentTab = tab;
+        persistTab(tab);
         boolean showIos = tab == 0;
         boolean showProxy = tab == 1;
         boolean showModule = tab == 2;
@@ -1173,7 +1258,11 @@ public class MainActivity extends Activity {
             for (String line : changelog.split("\n", -1)) {
                 approxLines += Math.max(1, (int) Math.ceil(line.length() / 22.0));
             }
-            int heightDp = Math.min(210, Math.max(64, approxLines * 18 + 26));
+            // 日志区高度：按内容估算，但不超过「弹窗可用高度 - 标题/按钮等固定区域」
+            int availDp = Math.round(UiKit.dialogMaxHeightPx(this)
+                    / getResources().getDisplayMetrics().density);
+            int maxLogDp = Math.max(72, Math.min(210, availDp - 230));
+            int heightDp = Math.min(maxLogDp, Math.max(56, approxLines * 18 + 26));
             root.addView(changelogScroll, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, heightDp)));
         }
@@ -1230,17 +1319,16 @@ public class MainActivity extends Activity {
         fallbackRow.addView(qqChannel);
         root.addView(fallbackRow, UiKit.matchWrap());
 
-        dialog.setContentView(root);
+        UiKit.setDialogContent(dialog, root);
         dialog.setCanceledOnTouchOutside(true);
-        dialog.show();
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(0x00000000));
-            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
-            window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+            window.setGravity(Gravity.CENTER);
             window.setDimAmount(0.45f);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
+        UiKit.showDialogAdaptive(dialog);
     }
 
     private void openExternalUrl(String url) {

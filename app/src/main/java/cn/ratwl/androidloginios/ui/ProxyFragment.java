@@ -111,6 +111,8 @@ public class ProxyFragment extends android.app.Fragment {
     private boolean proxyQrPersist;
     /** 渠道网格当前聚焦的卡片（不一定是当前启用模式，用于展示下方详情/操作条）。 */
     private ChannelType focusedChannel;
+    /** 详情条内多账号列表是否展开（默认收起，当前生效账号常显）。 */
+    private ChannelType expandedAccountsChannel;
 
     private String message = "请先选择目标网易游戏。";
     private StatusTone tone = StatusTone.NEUTRAL;
@@ -906,6 +908,9 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         boolean alreadyFocused = focusedChannel == ch;
+        if (!alreadyFocused) {
+            expandedAccountsChannel = null;
+        }
         focusedChannel = ch;
         ChannelAccountSummary summary = accounts.get(ch);
         boolean logged = summary != null && summary.loggedIn;
@@ -946,6 +951,35 @@ public class ProxyFragment extends android.app.Fragment {
         descView.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(descView, UiKit.matchWrap());
         header.addView(info, infoLp);
+        // 对齐上游 ChannelDetailBar：已登录时标题栏右侧为「启用」（未启用时）+「＋ 添加」紧凑按钮
+        if (logged) {
+            LinearLayout headerActions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+            if (!active) {
+                TextView enable = UiKit.text(ctx, "启用", 11.5f, p.onPrimary, true);
+                enable.setGravity(Gravity.CENTER);
+                enable.setSingleLine(true);
+                enable.setBackground(UiKit.solid(ctx, p.primary, 10f));
+                enable.setPadding(UiKit.dp(ctx, 11), UiKit.dp(ctx, 6),
+                        UiKit.dp(ctx, 11), UiKit.dp(ctx, 6));
+                enable.setOnClickListener(v -> selectProxyMode(new ProxyTargetMode.Channel(ch)));
+                headerActions.addView(enable);
+            }
+            TextView addAccount = UiKit.text(ctx, "＋ 添加", 11.5f, p.onPrimaryContainer, true);
+            addAccount.setGravity(Gravity.CENTER);
+            addAccount.setSingleLine(true);
+            addAccount.setBackground(UiKit.solid(ctx, p.primaryContainer, 10f));
+            addAccount.setPadding(UiKit.dp(ctx, 10), UiKit.dp(ctx, 6),
+                    UiKit.dp(ctx, 10), UiKit.dp(ctx, 6));
+            addAccount.setOnClickListener(v -> startChannelLogin(ch));
+            LinearLayout.LayoutParams addLp = UiKit.wrapWrap();
+            if (headerActions.getChildCount() > 0) {
+                addLp.leftMargin = UiKit.dp(ctx, 6);
+            }
+            headerActions.addView(addAccount, addLp);
+            LinearLayout.LayoutParams actLp = UiKit.wrapWrap();
+            actLp.leftMargin = UiKit.dp(ctx, 8);
+            header.addView(headerActions, actLp);
+        }
         bar.addView(header, UiKit.matchWrap());
 
         // VIVO / OPPO 多小号切换（对齐上游）
@@ -955,6 +989,10 @@ public class ProxyFragment extends android.app.Fragment {
             HorizontalScrollView hs = new HorizontalScrollView(ctx);
             hs.setHorizontalScrollBarEnabled(false);
             LinearLayout subs = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+            TextView subLabel = UiKit.text(ctx, "小号", 10.5f, p.textDim, false);
+            LinearLayout.LayoutParams subLabelLp = UiKit.wrapWrap();
+            subLabelLp.rightMargin = UiKit.dp(ctx, 6);
+            subs.addView(subLabel, subLabelLp);
             for (final ChannelSubAccount sub : summary.subAccounts) {
                 boolean currentSub = sub.id != null && sub.id.equals(summary.selectedSubId);
                 TextView subChip = UiKit.text(ctx, sub.label == null ? "" : sub.label,
@@ -976,87 +1014,185 @@ public class ProxyFragment extends android.app.Fragment {
             bar.addView(hs, UiKit.matchWrap());
         }
 
-        // 多账号列表模式：登录一个账号后展示可切换的账号列表
+        // 多账号列表：对齐上游的可展开卡片（默认收起），摘要行显示当前账号 + 数量 + 箭头，
+        // 展开后每行只保留勾选、昵称与垃圾桶图标，点击行切换账号
         final List<ChannelAccountEntry> savedAccounts = summary == null || summary.accounts == null
                 ? new ArrayList<ChannelAccountEntry>() : summary.accounts;
         if (logged && !savedAccounts.isEmpty()) {
-            bar.addView(UiKit.spacer(ctx, 10));
-            for (int i = 0; i < savedAccounts.size(); i++) {
-                final ChannelAccountEntry entry = savedAccounts.get(i);
-                final boolean current = entry.key != null && entry.key.equals(summary.activeKey);
-                final String displayName = entry.nick == null || entry.nick.trim().isEmpty()
-                        ? (entry.uid == null || entry.uid.trim().isEmpty() ? "已登录" : entry.uid) : entry.nick.trim();
+            bar.addView(UiKit.spacer(ctx, 9));
+            final boolean expanded = expandedAccountsChannel == ch;
 
-                // 与整体浅蓝底色协调：非当前账号用淡蓝玻璃底而非纯白，当前账号用渠道品牌色淡染
-                int rowFill = current
-                        ? colorWithAlpha(accent, p.dark ? 0x2E : 0x14)
-                        : colorWithAlpha(p.primary, p.dark ? 0x1F : 0x0F);
-                int rowStroke = current
-                        ? colorWithAlpha(accent, 0xA6)
-                        : colorWithAlpha(p.primary, p.dark ? 0x40 : 0x24);
-                LinearLayout item = UiKit.column(ctx);
-                item.setBackground(UiKit.stroked(ctx, rowFill, rowStroke, 12f, current ? 1.5f : 1f));
-                int itemPadH = UiKit.dp(ctx, 11);
-                int itemPadV = UiKit.dp(ctx, 9);
-                item.setPadding(itemPadH, itemPadV, itemPadH, itemPadV);
-                if (!current) {
-                    item.setClickable(true);
-                    item.setOnClickListener(v -> switchChannelAccount(ch, entry.key));
-                }
-
-                LinearLayout topRow = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
-                TextView label = UiKit.text(ctx, "账号" + (i + 1) + "：" + displayName,
-                        12.5f, current ? accent : p.text, true);
-                label.setSingleLine(true);
-                label.setEllipsize(TextUtils.TruncateAt.END);
-                topRow.addView(label, UiKit.weightedWrap(1f));
-                if (current) {
-                    TextView chip = UiKit.chip(ctx, "当前生效", p.success, p.successBg);
-                    LinearLayout.LayoutParams chipLp = UiKit.wrapWrap();
-                    chipLp.leftMargin = UiKit.dp(ctx, 6);
-                    topRow.addView(chip, chipLp);
-                } else {
-                    TextView switchHint = UiKit.text(ctx, "点击切换", 10f, p.primary, false);
-                    LinearLayout.LayoutParams hintLp = UiKit.wrapWrap();
-                    hintLp.leftMargin = UiKit.dp(ctx, 6);
-                    topRow.addView(switchHint, hintLp);
-                }
-                item.addView(topRow, UiKit.matchWrap());
-
-                LinearLayout itemActions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
-                itemActions.setPadding(0, UiKit.dp(ctx, 7), 0, 0);
-                addActionButton(itemActions, "重新登录", p.primaryContainer, p.onPrimaryContainer, true,
-                        v -> startChannelLogin(ch));
-                addActionButton(itemActions, "清除凭据", Color.TRANSPARENT, p.error, false,
-                        v -> removeChannelAccount(ch, entry.key, displayName));
-                item.addView(itemActions, UiKit.matchWrap());
-
-                bar.addView(item, UiKit.matchWrap());
-                if (i < savedAccounts.size() - 1) {
-                    bar.addView(UiKit.spacer(ctx, 6));
+            // 当前生效账号（摘要行标题）
+            String activeName = "";
+            for (ChannelAccountEntry entry : savedAccounts) {
+                if (entry.key != null && entry.key.equals(summary.activeKey)) {
+                    activeName = accountDisplayName(entry);
+                    break;
                 }
             }
+            if (activeName.isEmpty()) {
+                activeName = summary.nick == null ? "" : summary.nick.trim();
+            }
+            if (activeName.isEmpty()) {
+                activeName = summary.uid == null ? "" : summary.uid.trim();
+            }
+            if (activeName.isEmpty()) {
+                activeName = "已登录";
+            }
+
+            // 重名账号追加尾号，避免列表里无法区分（对齐上游）
+            Map<String, Integer> nameCounts = new HashMap<>();
+            for (ChannelAccountEntry entry : savedAccounts) {
+                String n = accountDisplayName(entry);
+                Integer c = nameCounts.get(n);
+                nameCounts.put(n, c == null ? 1 : c + 1);
+            }
+
+            LinearLayout selector = UiKit.column(ctx);
+            selector.setBackground(UiKit.stroked(ctx, p.card,
+                    expanded ? colorWithAlpha(accent, 0x8C) : p.outline, 12f, 1f));
+            selector.setClipToOutline(true);
+
+            LinearLayout summaryRow = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+            summaryRow.setPadding(UiKit.dp(ctx, 11), UiKit.dp(ctx, 9),
+                    UiKit.dp(ctx, 11), UiKit.dp(ctx, 9));
+            summaryRow.setClickable(true);
+            summaryRow.setOnClickListener(v -> {
+                expandedAccountsChannel = expanded ? null : ch;
+                renderModes();
+            });
+            ImageView checkCircle = new ImageView(ctx);
+            checkCircle.setImageResource(R.drawable.ic_check_circle);
+            checkCircle.setColorFilter(accent);
+            summaryRow.addView(checkCircle, new LinearLayout.LayoutParams(
+                    UiKit.dp(ctx, 16), UiKit.dp(ctx, 16)));
+            TextView activeView = UiKit.text(ctx, activeName, 13f, p.text, true);
+            activeView.setSingleLine(true);
+            activeView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams activeLp = UiKit.weightedWrap(1f);
+            activeLp.leftMargin = UiKit.dp(ctx, 8);
+            summaryRow.addView(activeView, activeLp);
+            if (savedAccounts.size() > 1) {
+                TextView countView = UiKit.text(ctx, String.valueOf(savedAccounts.size()),
+                        11f, p.textDim, false);
+                LinearLayout.LayoutParams countLp = UiKit.wrapWrap();
+                countLp.leftMargin = UiKit.dp(ctx, 6);
+                summaryRow.addView(countView, countLp);
+            }
+            ImageView chevron = new ImageView(ctx);
+            chevron.setImageResource(R.drawable.ic_chevron_down);
+            chevron.setColorFilter(p.textDim);
+            chevron.setRotation(expanded ? 180f : 0f);
+            LinearLayout.LayoutParams chevronLp = new LinearLayout.LayoutParams(
+                    UiKit.dp(ctx, 16), UiKit.dp(ctx, 16));
+            chevronLp.leftMargin = UiKit.dp(ctx, 6);
+            summaryRow.addView(chevron, chevronLp);
+            selector.addView(summaryRow, UiKit.matchWrap());
+
+            if (expanded) {
+                View topDivider = new View(ctx);
+                topDivider.setBackgroundColor(p.outline);
+                selector.addView(topDivider, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, UiKit.dp(ctx, 1))));
+                for (int i = 0; i < savedAccounts.size(); i++) {
+                    final ChannelAccountEntry entry = savedAccounts.get(i);
+                    final boolean current = entry.key != null && entry.key.equals(summary.activeKey);
+                    final String rawName = accountDisplayName(entry);
+                    String rowName = rawName;
+                    Integer dup = nameCounts.get(rawName);
+                    if (dup != null && dup > 1) {
+                        String tailSource = entry.uid == null || entry.uid.trim().isEmpty()
+                                ? entry.key : entry.uid.trim();
+                        if (tailSource != null && tailSource.length() >= 4) {
+                            rowName = rawName + " (…" + tailSource.substring(tailSource.length() - 4) + ")";
+                        }
+                    }
+                    final String displayName = rawName;
+
+                    LinearLayout accountRow = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+                    accountRow.setMinimumHeight(UiKit.dp(ctx, 40));
+                    accountRow.setPadding(UiKit.dp(ctx, 11), UiKit.dp(ctx, 6),
+                            UiKit.dp(ctx, 6), UiKit.dp(ctx, 6));
+                    if (current) {
+                        accountRow.setBackground(UiKit.solid(ctx,
+                                colorWithAlpha(accent, p.dark ? 0x24 : 0x14), 0f));
+                    }
+                    accountRow.setClickable(true);
+                    accountRow.setOnClickListener(v -> {
+                        if (current) {
+                            expandedAccountsChannel = null;
+                            renderModes();
+                        } else {
+                            switchChannelAccount(ch, entry.key);
+                        }
+                    });
+
+                    if (current) {
+                        ImageView check = new ImageView(ctx);
+                        check.setImageResource(R.drawable.ic_check);
+                        check.setColorFilter(accent);
+                        accountRow.addView(check, new LinearLayout.LayoutParams(
+                                UiKit.dp(ctx, 14), UiKit.dp(ctx, 14)));
+                    } else {
+                        View placeholder = new View(ctx);
+                        accountRow.addView(placeholder, new LinearLayout.LayoutParams(
+                                UiKit.dp(ctx, 14), UiKit.dp(ctx, 14)));
+                    }
+                    TextView nameView = UiKit.text(ctx, rowName, 13f,
+                            current ? accent : p.text, current);
+                    nameView.setSingleLine(true);
+                    nameView.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams nameLp = UiKit.weightedWrap(1f);
+                    nameLp.leftMargin = UiKit.dp(ctx, 8);
+                    accountRow.addView(nameView, nameLp);
+
+                    ImageView delete = new ImageView(ctx);
+                    delete.setImageResource(R.drawable.ic_delete);
+                    delete.setColorFilter(colorWithAlpha(p.textDim, 0xCC));
+                    delete.setContentDescription("移除账号");
+                    delete.setPadding(UiKit.dp(ctx, 7), UiKit.dp(ctx, 7),
+                            UiKit.dp(ctx, 7), UiKit.dp(ctx, 7));
+                    delete.setClickable(true);
+                    delete.setOnClickListener(v -> removeChannelAccount(ch, entry.key, displayName));
+                    accountRow.addView(delete, new LinearLayout.LayoutParams(
+                            UiKit.dp(ctx, 30), UiKit.dp(ctx, 30)));
+
+                    selector.addView(accountRow, UiKit.matchWrap());
+                    if (i < savedAccounts.size() - 1) {
+                        View divider = new View(ctx);
+                        divider.setBackgroundColor(p.outline);
+                        selector.addView(divider, new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, UiKit.dp(ctx, 1))));
+                    }
+                }
+            }
+            bar.addView(selector, UiKit.matchWrap());
         }
 
-        // 操作按钮：未登录→立即登录；已登录→启用此渠道（未启用时）+ 登录新账号
+        // 未登录时仍在底部提供「立即登录」；已登录的启用 / 添加操作在标题栏右侧
         if (!logged) {
             bar.addView(UiKit.spacer(ctx, 9));
             LinearLayout actions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
             addActionButton(actions, "立即登录", p.primaryContainer, p.onPrimaryContainer, true,
                     v -> startChannelLogin(ch));
             bar.addView(actions, UiKit.matchWrap());
-        } else {
-            bar.addView(UiKit.spacer(ctx, 9));
-            LinearLayout actions = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
-            if (!active) {
-                addActionButton(actions, "启用此渠道", p.primary, p.onPrimary, true,
-                        v -> selectProxyMode(new ProxyTargetMode.Channel(ch)));
-            }
-            addActionButton(actions, "＋ 登录新账号", p.primaryContainer, p.onPrimaryContainer, true,
-                    v -> startChannelLogin(ch));
-            bar.addView(actions, UiKit.matchWrap());
         }
         return bar;
+    }
+
+    private static String accountDisplayName(ChannelAccountEntry entry) {
+        if (entry == null) {
+            return "已登录";
+        }
+        String nick = entry.nick == null ? "" : entry.nick.trim();
+        if (!nick.isEmpty()) {
+            return nick;
+        }
+        String uid = entry.uid == null ? "" : entry.uid.trim();
+        if (!uid.isEmpty()) {
+            return uid;
+        }
+        return "已登录";
     }
 
     private void addActionButton(LinearLayout parent, String label, int bg, int fg,
@@ -1104,6 +1240,7 @@ public class ProxyFragment extends android.app.Fragment {
             showMessage("切换账号失败，请重新选择该账号。", StatusTone.WARNING);
             return;
         }
+        expandedAccountsChannel = null;
         refreshAccountStatus();
         renderModes();
         renderStatus();
@@ -1127,6 +1264,9 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         boolean remaining = ChannelStore.removeAccount(getActivity(), gameKey, ch, accountKey);
+        if (!remaining) {
+            expandedAccountsChannel = null;
+        }
         if (!remaining && proxyMode.isChannel() && ((ProxyTargetMode.Channel) proxyMode).channelType == ch) {
             proxyMode = ProxyTargetMode.OFFICIAL_ANDROID;
             prefs.edit().putString(PREFIX_MODE + current.packageName(), proxyMode.id()).apply();
@@ -1798,12 +1938,10 @@ public class ProxyFragment extends android.app.Fragment {
 
         final Dialog dialog = new Dialog(ctx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setContentView(root);
+        UiKit.setDialogContent(dialog, root);
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT);
             window.setGravity(Gravity.CENTER);
         }
         ui.dialog = dialog;
@@ -1822,12 +1960,7 @@ public class ProxyFragment extends android.app.Fragment {
                 qrDialog = null;
             }
         });
-        dialog.show();
-        Window shownWindow = dialog.getWindow();
-        if (shownWindow != null) {
-            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
-            shownWindow.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-        }
+        UiKit.showDialogAdaptive(dialog);
         startQrLoad(ui, channel, config, gameKey);
     }
 
