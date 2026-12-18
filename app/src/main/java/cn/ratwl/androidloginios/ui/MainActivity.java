@@ -1,5 +1,6 @@
 package cn.ratwl.androidloginios.ui;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
@@ -7,12 +8,14 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -43,6 +46,8 @@ import cn.ratwl.androidloginios.channel.GameChannelCatalog;
 import cn.ratwl.androidloginios.bridge.SeedStorage;
 import cn.ratwl.androidloginios.bridge.SeedTransportMode;
 import cn.ratwl.androidloginios.core.DeviceEnv;
+import cn.ratwl.androidloginios.core.FileLog;
+import cn.ratwl.androidloginios.proxy.ProxyLog;
 import cn.ratwl.androidloginios.core.GameProfile;
 import cn.ratwl.androidloginios.core.ModuleConfig;
 import cn.ratwl.androidloginios.proxy.ClassicPrepareOverlay;
@@ -58,6 +63,7 @@ import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 public class MainActivity extends Activity {
 
     private static final int REQ_DIRECTORY = 0x51;
+    private static final int REQ_LEGACY_STORAGE = 0x52;
     private static final String QQ_GROUP_URL = "https://qm.qq.com/q/BQLKJtgX7M";
     private static final String QQ_CHANNEL_URL = "https://pd.qq.com/s/fz4iw2o5c";
     /** 记住上次停留在哪个 Tab（首次安装无记录时默认「渠道服 / 代理」）。 */
@@ -131,6 +137,14 @@ public class MainActivity extends Activity {
         // 打开 App 即放开配置读取权限，避免开关写入后游戏进程读不到（无需手动拨开关）
         ModuleConfig.ensureReadable(this);
 
+        // Android 8/9 写公共下载目录需要存储权限；Android 10+ 走 MediaStore 无需权限
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                    REQ_LEGACY_STORAGE);
+        }
+
         MpayBridgeSession.cleanup(this);
         if (savedInstanceState == null) {
             // 冷启动时清掉上次运行遗留的「已发送 / 待核对 / 失败」状态，避免没启动游戏就显示上次结果
@@ -146,6 +160,9 @@ public class MainActivity extends Activity {
         refreshState(true);
         renderAll();
         loadInstalledApps();
+        ProxyLog.add("[界面] 主界面已创建：标签页=" + tabLabel(currentTab)
+                + "，目标游戏=" + (current == null ? "未选择"
+                : current.label() + " (" + current.packageName() + ")"));
         checkForAppUpdate(false);
     }
 
@@ -156,6 +173,7 @@ public class MainActivity extends Activity {
         if (state == null || state.isEmpty()) {
             return;
         }
+        ProxyLog.add("[启动] 清理上次运行遗留的准备状态: state=" + state);
         prefs.edit()
                 .remove(BridgePrefs.KEY_STATE)
                 .remove(BridgePrefs.KEY_STATE_PACKAGE)
@@ -197,6 +215,9 @@ public class MainActivity extends Activity {
                 MpayProxyService.setOverlayEnabled(this, true);
                 MpayProxyService.syncOverlayIfRunning(this);
                 overlayGrantedNow = true;
+                ProxyLog.add("[悬浮窗] 权限页返回：已授权，自动开启悬浮窗防冻结");
+            } else {
+                ProxyLog.add("[悬浮窗] 权限页返回：仍未授权");
             }
         } else if (overlayEffectiveEnabled()) {
             MpayProxyService.syncOverlayIfRunning(this);
@@ -242,6 +263,14 @@ public class MainActivity extends Activity {
         if (proxyFragment != null
                 && requestCode == ProxyFragment.REQ_POST_NOTIFICATIONS) {
             proxyFragment.handlePermissionResult(requestCode, permissions, grantResults);
+            return;
+        }
+        if (requestCode == REQ_LEGACY_STORAGE) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                if (FileLog.switchToPublicStorageIfPossible(getApplicationContext())) {
+                    ProxyLog.add("[日志] 已切换日志到公共下载目录: " + FileLog.path());
+                }
+            }
         }
     }
 
@@ -525,8 +554,12 @@ public class MainActivity extends Activity {
 
     /** 三态切换：0=iOS 登录, 1=渠道服/代理, 2=模块/版本。代理页为同页面内嵌面板。 */
     private void switchTab(int tab) {
+        boolean changed = currentTab != tab;
         currentTab = tab;
         persistTab(tab);
+        if (changed) {
+            ProxyLog.add("[界面] 切换标签页 -> " + tabLabel(tab));
+        }
         boolean showIos = tab == 0;
         boolean showProxy = tab == 1;
         boolean showModule = tab == 2;
@@ -553,6 +586,10 @@ public class MainActivity extends Activity {
     /** 供代理页返回按钮调用，切回 iOS 登录页。 */
     public void showIosTab() {
         switchTab(0);
+    }
+
+    private static String tabLabel(int tab) {
+        return tab == 0 ? "iOS 登录" : tab == 1 ? "渠道服 / 代理" : "模块 / 版本";
     }
 
     private void styleTab(TextView tab, boolean active) {
@@ -1174,6 +1211,7 @@ public class MainActivity extends Activity {
         }
         checkingUpdate = true;
         applyCheckUpdateButtonState();
+        ProxyLog.add("[更新] 发起" + (manual ? "手动" : "启动时自动") + "检查更新");
         if (manual) {
             toast("正在检查更新…");
         }
@@ -1184,6 +1222,8 @@ public class MainActivity extends Activity {
                         getApplicationContext(),
                         GameChannelCatalog.currentMeta(getApplicationContext()));
             } catch (Throwable t) {
+                ProxyLog.add("[更新] 检查更新异常: " + t.getClass().getSimpleName()
+                        + (t.getMessage() == null ? "" : ": " + t.getMessage()));
                 runOnUiThread(() -> {
                     checkingUpdate = false;
                     applyCheckUpdateButtonState();
@@ -1196,6 +1236,14 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 checkingUpdate = false;
                 applyCheckUpdateButtonState();
+                if (result.offer != null) {
+                    ProxyLog.add("[更新] 发现新版本: " + result.offer.currentVersion
+                            + " -> " + result.offer.latestVersion);
+                } else if (result.remoteReached) {
+                    ProxyLog.add("[更新] 已是最新版本（GitHub 线路可用）");
+                } else {
+                    ProxyLog.add("[更新] 检测失败：所有 GitHub 线路均不可达");
+                }
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
@@ -1422,6 +1470,7 @@ public class MainActivity extends Activity {
             return;
         }
         current = GameTarget.inspect(this, app.spec);
+        ProxyLog.add("[界面] 选择目标游戏: " + current.label() + " (" + current.packageName() + ")");
         BridgePrefs.get(this).edit()
                 .putString(BridgePrefs.KEY_SELECTED_PACKAGE, current.spec.packageName)
                 .putString(BridgePrefs.KEY_SELECTED_NAME, current.spec.displayName)
@@ -1441,9 +1490,13 @@ public class MainActivity extends Activity {
         }
         try {
             if (!GameTarget.open(this, current.packageName())) {
+                ProxyLog.add("[界面] 打开游戏失败: " + current.label());
                 showMessage("无法打开「" + current.label() + "」。", StatusTone.ERROR);
+            } else {
+                ProxyLog.add("[界面] 打开游戏: " + current.label() + " (" + current.packageName() + ")");
             }
         } catch (Throwable t) {
+            ProxyLog.add("[界面] 打开游戏异常: " + current.label() + " / " + t);
             showMessage("无法打开「" + current.label() + "」，请手动启动。", StatusTone.WARNING);
         }
     }
@@ -1453,6 +1506,7 @@ public class MainActivity extends Activity {
             return;
         }
         transportMode = value;
+        ProxyLog.add("[准备] 写入方式切换为: " + value);
         if (current != null) {
             SeedStorage.setTransportMode(this, current.packageName(), value);
             safAuthorized = SeedStorage.hasValidDirectoryGrant(this, current.packageName());
@@ -1466,6 +1520,7 @@ public class MainActivity extends Activity {
             return;
         }
         nonEmptyToken = enabled;
+        ProxyLog.add("[准备] 非空占位凭证 -> " + (enabled ? "开" : "关"));
         if (current != null) {
             SeedStorage.setNonEmptyTokenEnabled(this, current.packageName(), enabled);
         }
@@ -1477,6 +1532,7 @@ public class MainActivity extends Activity {
             return;
         }
         rememberAccount = enabled;
+        ProxyLog.add("[准备] 记住账号（is_remember） -> " + (enabled ? "开" : "关"));
         if (current != null) {
             SeedStorage.setRememberAccountEnabled(this, current.packageName(), enabled);
         }
@@ -1521,6 +1577,7 @@ public class MainActivity extends Activity {
         }
         if (enabled && !MpayProxyService.hasOverlayPermission(this)) {
             pendingEnableOverlayAfterPermission = true;
+            ProxyLog.add("[悬浮窗] 开启「悬浮窗防冻结」需要系统权限，跳转授权页");
             showMessage("请授予「显示在其他应用上层」悬浮窗权限，返回后将自动开启。",
                     StatusTone.WARNING);
             MpayProxyService.openOverlayPermissionSettings(this);
@@ -1528,6 +1585,7 @@ public class MainActivity extends Activity {
             return;
         }
         pendingEnableOverlayAfterPermission = false;
+        ProxyLog.add("[悬浮窗] 「悬浮窗防冻结」开关 -> " + (enabled ? "开" : "关"));
         MpayProxyService.setOverlayEnabled(this, enabled);
         MpayProxyService.syncOverlayIfRunning(this);
         if (!enabled && classicOverlay != null) {
@@ -1570,6 +1628,7 @@ public class MainActivity extends Activity {
         directorySpec = spec;
         resumePrepareAfterGrant = resumePrepare;
         setBusy(true);
+        ProxyLog.add("[准备] 请求 Android/media 目录授权（游戏 " + spec.packageName + "）");
         showMessage("请选择内部存储 Android/media（或 " + spec.packageName + "）目录。",
                 StatusTone.WARNING);
         try {
@@ -1595,6 +1654,11 @@ public class MainActivity extends Activity {
         final boolean selectedNonEmptyToken = nonEmptyToken;
         final boolean selectedRememberAccount = rememberAccount;
         setBusy(true);
+        ProxyLog.add("[准备] 开始准备: 游戏=" + spec.displayName + " (" + spec.packageName
+                + ")，写入方式=" + selectedMode + "，非空 Token=" + selectedNonEmptyToken
+                + "，记住账号=" + selectedRememberAccount
+                + "，悬浮窗=" + (MpayProxyService.isOverlayEnabled(this)
+                && MpayProxyService.hasOverlayPermission(this)));
         showMessage("正在连接「" + spec.displayName + "」准备 iOS 登录…", StatusTone.NEUTRAL);
 
         Thread thread = new Thread(new Runnable() {
@@ -1607,6 +1671,8 @@ public class MainActivity extends Activity {
                             new MpayBridgeSession.Listener() {
                         @Override
                         public void onSubmitted(String gameId, boolean confirmed, boolean usedSaf) {
+                            ProxyLog.add("[准备] 游戏已提交: gameId=" + gameId + "，独立回调=" + confirmed
+                                    + "，写入方式=" + (usedSaf ? "SAF" : "直写"));
                             String text = confirmed
                                     ? "准备完成，回「" + target.appLabel + "」点「切换账号」重登即可。"
                                     : "请求已发送（无独立回调），回「" + target.appLabel
@@ -1616,9 +1682,11 @@ public class MainActivity extends Activity {
 
                         @Override
                         public void onFailed(String errorMessage) {
+                            ProxyLog.add("[准备] 失败: " + errorMessage);
                             complete(errorMessage, StatusTone.ERROR);
                         }
                     });
+                    ProxyLog.add("[准备] 本地桥接会话已就绪，拉起游戏网页容器…");
                     main.post(new Runnable() {
                         @Override
                         public void run() {
@@ -1669,6 +1737,7 @@ public class MainActivity extends Activity {
     }
 
     private void complete(String text, StatusTone resultTone) {
+        ProxyLog.add("[准备] 结束: " + text);
         if (classicOverlay != null) {
             classicOverlay.hide();
             classicOverlay = null;

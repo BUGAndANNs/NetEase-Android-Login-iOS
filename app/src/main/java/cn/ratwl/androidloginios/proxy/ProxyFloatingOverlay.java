@@ -254,6 +254,7 @@ public final class ProxyFloatingOverlay {
             panelContainer = panel;
             layoutParams = params;
             expanded = false;
+            ProxyLog.add("[悬浮窗] 悬浮胶囊已显示");
             root.post(() -> clampToScreen(true));
         }
     }
@@ -280,6 +281,7 @@ public final class ProxyFloatingOverlay {
         expanded = false;
         accountsExpanded = false;
         if (view != null && windowManager != null) {
+            ProxyLog.add("[悬浮窗] 悬浮界面已隐藏");
             try {
                 windowManager.removeView(view);
             } catch (Throwable ignored) {
@@ -288,6 +290,9 @@ public final class ProxyFloatingOverlay {
     }
 
     private void setExpandedInternal(boolean expand) {
+        if (expanded != expand) {
+            ProxyLog.add(expand ? "[悬浮窗] 展开面板" : "[悬浮窗] 收起面板");
+        }
         expanded = expand;
         if (!expand) {
             accountsExpanded = false;
@@ -419,6 +424,8 @@ public final class ProxyFloatingOverlay {
     private void onChannelChosen(final ChannelType channel) {
         ChannelAccountSummary summary = ChannelStore.summarizeAccount(context, currentGameKey, channel);
         List<ChannelAccountEntry> accounts = summary == null ? null : summary.accounts;
+        ProxyLog.add("[悬浮窗] 点击渠道: " + channel.shortName + "（账号数="
+                + (accounts == null ? 0 : accounts.size()) + "）");
         if (accounts == null || accounts.size() <= 1) {
             callback.onSwitchMode(new ProxyTargetMode.Channel(channel));
             setExpandedInternal(false);
@@ -426,6 +433,7 @@ public final class ProxyFloatingOverlay {
         }
         callback.onSwitchMode(new ProxyTargetMode.Channel(channel));
         accountsExpanded = true;
+        ProxyLog.add("[悬浮窗] 自动展开 " + channel.shortName + " 的账号列表");
         refreshContentInternal();
         if (rootView != null) {
             rootView.post(() -> clampToScreen(false));
@@ -513,6 +521,8 @@ public final class ProxyFloatingOverlay {
             item.setLayoutParams(itemLp);
             styleModeChip(item, current);
             item.setOnClickListener(v -> {
+                ProxyLog.add("[悬浮窗] 选择 " + channelFinal.shortName + " 账号: " + name
+                        + (current ? "（当前已是该账号）" : ""));
                 if (!current) {
                     callback.onSwitchChannelAccount(channelFinal, entry.key);
                 }
@@ -723,6 +733,7 @@ public final class ProxyFloatingOverlay {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         accountTrigger.setOnClickListener(v -> {
             accountsExpanded = !accountsExpanded;
+            ProxyLog.add(accountsExpanded ? "[悬浮窗] 展开账号列表" : "[悬浮窗] 收起账号列表");
             rebuildAccountSelectorInternal();
             if (rootView != null) {
                 rootView.post(() -> clampToScreen(false));
@@ -788,6 +799,7 @@ public final class ProxyFloatingOverlay {
     }
 
     private void switchMode(ProxyTargetMode mode) {
+        ProxyLog.add("[悬浮窗] 切换模式按钮: " + mode.displayName());
         callback.onSwitchMode(mode);
         setExpandedInternal(false);
     }

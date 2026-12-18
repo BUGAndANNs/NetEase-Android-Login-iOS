@@ -22,6 +22,8 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import cn.ratwl.androidloginios.proxy.ProxyLog;
+
 /**
  * 单次会话的本地回环 MPay iOS 登录桥。
  *
@@ -107,7 +109,9 @@ public final class MpayBridgeSession implements AutoCloseable {
                 .putString(BridgePrefs.KEY_OPERATION, nonce)
                 .remove(BridgePrefs.KEY_COMPLETED_OPERATION)
                 .apply();
-
+        ProxyLog.add("[准备] 桥接会话启动: 游戏=" + target.appLabel + "（" + target.spec.packageName
+                + "），写入方式=" + transportMode + "，非空Token=" + nonEmptyToken
+                + "，记住账号=" + rememberAccount + "，本地页面=http://" + host + base + "/page");
         Thread thread = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -174,6 +178,7 @@ public final class MpayBridgeSession implements AutoCloseable {
 
                 String route = request.path.substring(base.length());
                 if ("GET".equals(request.method) && "/page".equals(route)) {
+                    ProxyLog.add("[准备] 游戏网页容器请求本地页面: GET " + request.path);
                     reply(socket, 200, "text/html; charset=utf-8",
                             BridgePage.render(target.appLabel, "http://" + host + base));
                     continue;
@@ -192,12 +197,15 @@ public final class MpayBridgeSession implements AutoCloseable {
 
                 switch (route) {
                     case "/prepare":
+                        ProxyLog.add("[准备] 收到游戏回调: POST /prepare");
                         handlePrepare(socket, input);
                         break;
                     case "/submitted":
+                        ProxyLog.add("[准备] 收到游戏回调: POST /submitted");
                         handleSubmitted(socket, input);
                         break;
                     case "/failed":
+                        ProxyLog.add("[准备] 收到游戏回调: POST /failed");
                         handleFailed(socket, input);
                         break;
                     default:
@@ -220,15 +228,19 @@ public final class MpayBridgeSession implements AutoCloseable {
             identity = null;
         }
         if (identity == null) {
+            ProxyLog.add("[准备] /prepare 来源校验失败（上下文格式不匹配）");
             fail("游戏客户端返回的上下文格式不匹配，请重新打开「" + target.appLabel + "」后再试。");
             reply(socket, 200, "application/json", "{\"ok\":false,\"reason\":\"source_mismatch\"}");
             return;
         }
         if (identity.uid == null) {
+            ProxyLog.add("[准备] /prepare 未读取到已登录账号（full 为空）");
             fail("未读取到已登录的网易账号，请先在「" + target.appLabel + "」正常登录该账号后再试。");
             reply(socket, 200, "application/json", "{\"ok\":false,\"reason\":\"not_logged_in\"}");
             return;
         }
+        ProxyLog.add("[准备] /prepare 账号校验通过: gameId=" + identity.gameId
+                + "，uid尾号=" + tailOf(identity.uid));
 
         capturedGameId = identity.gameId;
         BridgePrefs.get(appContext).edit()
@@ -286,6 +298,8 @@ public final class MpayBridgeSession implements AutoCloseable {
         boolean usedSaf = preparedSeed.usedSaf;
         String gameId = capturedGameId;
         boolean first = resultDelivered.compareAndSet(false, true);
+        ProxyLog.add("[准备] /submitted: gameId=" + gameId + "，confirmed=" + confirmed
+                + "，写入方式=" + (usedSaf ? "SAF" : "直写") + "，首次=" + first);
         if (first) {
             unconfirmedGraceDelete = !confirmed;
             BridgePrefs.get(appContext).edit()
@@ -388,6 +402,9 @@ public final class MpayBridgeSession implements AutoCloseable {
             java.util.Arrays.fill(bytes, (byte) 0);
         }
         preparedSeed = seed;
+        ProxyLog.add("[准备] 已写出 iOS 会话种子文件: " + seed.sdkPath
+                + "（方式=" + (seed.usedSaf ? "SAF" : "直写") + "，占位Token="
+                + (nonEmptyToken ? "非空" : "空串") + "）");
 
         final String cleanupUri = seed.cleanupUri.toString();
         main.postDelayed(new Runnable() {
@@ -401,6 +418,7 @@ public final class MpayBridgeSession implements AutoCloseable {
 
     private void fail(String message) {
         Log.w("NetEaseMPayMod", "bridge: " + message);
+        ProxyLog.add("[准备] 失败: " + message);
         if (!resultDelivered.compareAndSet(false, true)) {
             return;
         }
@@ -423,6 +441,7 @@ public final class MpayBridgeSession implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        ProxyLog.add("[准备] 桥接会话关闭");
         try {
             server.close();
         } catch (Throwable ignored) {
@@ -447,6 +466,14 @@ public final class MpayBridgeSession implements AutoCloseable {
 
     public String nonce() {
         return nonce;
+    }
+
+    private static String tailOf(String uid) {
+        if (uid == null) {
+            return "";
+        }
+        String s = uid.trim();
+        return s.length() <= 4 ? s : "…" + s.substring(s.length() - 4);
     }
 
     /** 启动时清理历史上残留的临时文件。 */

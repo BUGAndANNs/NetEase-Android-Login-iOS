@@ -445,8 +445,10 @@ public final class GameChannelCatalog {
                     }
                 }
                 break; // 任一线路成功返回 GitHub 数据即可（即使当前已是最新）
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
                 // 当前线路超时 / 被拦截，继续尝试下一线路
+                ProxyLog.add("[更新] 线路「" + endpoint.label + "」失败: "
+                        + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
             }
         }
         if (releaseOffer != null) return new AppUpdateCheck(releaseOffer, true);

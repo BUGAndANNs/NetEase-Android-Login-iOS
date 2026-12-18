@@ -108,8 +108,11 @@ public class MpayProxyService extends Service {
     public static int ensureStarted(Context context, ActiveProxyTarget target) throws IOException {
         Context appCtx = context.getApplicationContext();
         MpayProxyServer server = getOrCreateServer(appCtx);
+        ProxyLog.add("[代理] ensureStarted: 模式=" + target.mode.displayName()
+                + "，游戏=" + target.packageName + "，此前运行中=" + server.isRunning());
         server.updateTarget(target);
         int port = server.isRunning() ? server.getPort() : server.start(DEFAULT_PORT);
+        ProxyLog.add("[代理] 本地监听端口=" + port);
         publishState(new ProxyRuntimeState(true, port, target));
         Intent intent = new Intent(appCtx, MpayProxyService.class);
         try {
@@ -124,6 +127,8 @@ public class MpayProxyService extends Service {
     public static void updateTargetIfRunning(Context context, ActiveProxyTarget target) {
         MpayProxyServer server = sharedServer;
         if (server == null || !server.isRunning()) return;
+        ProxyLog.add("[代理] 运行中目标更新为: " + target.mode.displayName()
+                + "（游戏=" + target.packageName + "，记住账号=" + target.persistQrLogin + "）");
         server.updateTarget(target);
         int port = server.getPort();
         publishState(new ProxyRuntimeState(true, port, target));
@@ -135,6 +140,7 @@ public class MpayProxyService extends Service {
 
     public static void stopProxy(Context context) {
         Context appCtx = context.getApplicationContext();
+        ProxyLog.add("[代理] 请求停止代理服务");
         if (sharedServer != null) sharedServer.stop();
         publishState(new ProxyRuntimeState(false, -1, sharedServer != null ? sharedServer.getActiveTarget() : null));
         try { appCtx.stopService(new Intent(appCtx, MpayProxyService.class)); } catch (Throwable ignored) {}
@@ -157,6 +163,7 @@ public class MpayProxyService extends Service {
             ActiveProxyTarget target = server.getActiveTarget();
             publishState(new ProxyRuntimeState(true, port, target));
             String modeLabel = target != null ? target.mode.displayName() : "待命";
+            ProxyLog.add("[代理] 前台服务 onStartCommand: 端口=" + port + "，模式=" + modeLabel);
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTIF_ID, buildNotification("127.0.0.1:" + port + " · " + modeLabel + "（等待目标游戏连接）"));
             syncOverlay(target);
@@ -178,6 +185,7 @@ public class MpayProxyService extends Service {
 
     @Override
     public void onDestroy() {
+        ProxyLog.add("[代理] 前台服务 onDestroy");
         if (floatingOverlay != null) {
             floatingOverlay.hide();
             floatingOverlay = null;
@@ -208,6 +216,7 @@ public class MpayProxyService extends Service {
 
             @Override
             public void onOpenMainApp() {
+                ProxyLog.add("[悬浮窗] 点击「主界面」");
                 try {
                     Intent intent = new Intent(MpayProxyService.this, MainActivity.class);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -218,6 +227,7 @@ public class MpayProxyService extends Service {
 
             @Override
             public void onStopProxy() {
+                ProxyLog.add("[悬浮窗] 点击「停止代理」");
                 stopProxy(MpayProxyService.this);
             }
         });
@@ -247,11 +257,16 @@ public class MpayProxyService extends Service {
         MpayProxyServer server = sharedServer;
         boolean running = server != null && server.isRunning();
         if (running && isOverlayEnabled(this) && hasOverlayPermission(this)) {
+            List<ChannelType> channels = loggedInChannels(target);
+            ProxyLog.add("[悬浮窗] 同步显示/更新悬浮面板: 模式="
+                    + (target != null ? target.mode.displayName() : "默认") + "，已登录渠道数=" + channels.size());
             ensureOverlay().showOrUpdate(
                     target != null ? target.mode : ProxyTargetMode.OFFICIAL_ANDROID,
                     target != null ? target.gameKey : "",
-                    loggedInChannels(target));
+                    channels);
         } else if (floatingOverlay != null) {
+            ProxyLog.add("[悬浮窗] 同步隐藏悬浮面板（running=" + running + "，开关="
+                    + isOverlayEnabled(this) + "，权限=" + hasOverlayPermission(this) + "）");
             floatingOverlay.hide();
         }
     }
@@ -267,6 +282,7 @@ public class MpayProxyService extends Service {
             return;
         }
         ActiveProxyTarget updated = current.withMode(mode);
+        ProxyLog.add("[悬浮窗] 切换模式: " + current.mode.displayName() + " -> " + mode.displayName());
         server.updateTarget(updated);
         try {
             getSharedPreferences(PREFS_PROXY, MODE_PRIVATE).edit()
@@ -298,9 +314,11 @@ public class MpayProxyService extends Service {
             return;
         }
         if (!ChannelStore.setActiveAccount(this, current.gameKey, channel, accountKey)) {
+            ProxyLog.add("[悬浮窗] 切换账号失败: " + channel.shortName + " / " + accountKey);
             Toast.makeText(this, "切换账号失败，请重新选择", Toast.LENGTH_SHORT).show();
             return;
         }
+        ProxyLog.add("[悬浮窗] 选择账号: " + channel.shortName + " / " + accountKey);
         switchModeFromOverlay(new ProxyTargetMode.Channel(channel));
         cn.ratwl.androidloginios.channel.ChannelModels.ChannelAccountSummary summary =
                 ChannelStore.summarizeAccount(this, current.gameKey, channel);

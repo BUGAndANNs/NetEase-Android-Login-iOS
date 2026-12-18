@@ -25,6 +25,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -440,10 +441,12 @@ public class ProxyFragment extends android.app.Fragment {
         stopAction.setVisibility(View.GONE);
         stopAction.setOnClickListener(v -> {
             try {
+                ProxyLog.add("[代理] 用户点击「停止」");
                 MpayProxyService.stopProxy(ctx);
                 renderStatus();
                 showMessage("代理已停止。", StatusTone.NEUTRAL);
             } catch (Throwable t) {
+                ProxyLog.add("[代理] 停止失败: " + textOf(t));
                 showMessage("停止代理失败：" + textOf(t), StatusTone.ERROR);
             }
         });
@@ -492,6 +495,7 @@ public class ProxyFragment extends android.app.Fragment {
     private void applyProxyQrPersist(boolean enabled) {
         proxyQrPersist = enabled;
         prefs.edit().putBoolean(PREF_QR_PERSIST, enabled).apply();
+        ProxyLog.add("[开关] 记住账号 -> " + (enabled ? "开" : "关"));
         if (proxyPersistToggle != null) {
             proxyPersistToggle.setChecked(enabled);
         }
@@ -509,6 +513,7 @@ public class ProxyFragment extends android.app.Fragment {
         }
         if (enabled && !MpayProxyService.hasOverlayPermission(ctx)) {
             pendingEnableOverlayAfterPermission = true;
+            ProxyLog.add("[悬浮窗] 开启「悬浮窗防冻结」需要系统权限，跳转授权页");
             if (overlayToggle != null) overlayToggle.setChecked(false);
             showMessage("请授予「显示在其他应用上层」权限，返回后将自动开启悬浮窗防冻结。",
                     StatusTone.WARNING);
@@ -517,6 +522,7 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         pendingEnableOverlayAfterPermission = false;
+        ProxyLog.add("[悬浮窗] 「悬浮窗防冻结」开关 -> " + (enabled ? "开" : "关"));
         MpayProxyService.setOverlayEnabled(ctx, enabled);
         if (!enabled && ctx instanceof MainActivity) {
             ((MainActivity) ctx).hideClassicOverlay();
@@ -537,10 +543,12 @@ public class ProxyFragment extends android.app.Fragment {
         pendingEnableOverlayAfterPermission = false;
         if (MpayProxyService.hasOverlayPermission(ctx)) {
             MpayProxyService.setOverlayEnabled(ctx, true);
+            ProxyLog.add("[悬浮窗] 已授予系统权限，自动开启悬浮窗防冻结");
             if (overlayToggle != null) overlayToggle.setChecked(true);
             MpayProxyService.syncOverlayIfRunning(ctx);
             showMessage("已授予悬浮窗权限，悬浮窗防冻结已开启。", StatusTone.SUCCESS);
         } else {
+            ProxyLog.add("[悬浮窗] 未授予系统权限，悬浮窗防冻结保持关闭");
             showMessage("未授予悬浮窗权限，悬浮窗防冻结保持关闭。", StatusTone.WARNING);
         }
         refreshOverlayRow();
@@ -586,7 +594,16 @@ public class ProxyFragment extends android.app.Fragment {
         modeRow.addView(proxyModeView, UiKit.wrapWrap());
         card.addView(modeRow, UiKit.matchWrap());
 
-        logScroll = new ScrollView(getActivity());
+        logScroll = new ScrollView(getActivity()) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                // 内层日志滚动区嵌在宿主 ScrollView 中：拦截前置，避免外层抢走上下拖动
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+        };
         logScroll.setBackgroundColor(p.cardAlt);
         logScroll.setPadding(UiKit.dp(getActivity(), 10), UiKit.dp(getActivity(), 8),
                 UiKit.dp(getActivity(), 10), UiKit.dp(getActivity(), 8));
@@ -908,6 +925,9 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         boolean alreadyFocused = focusedChannel == ch;
+        ChannelAccountSummary summary0 = accounts.get(ch);
+        ProxyLog.add("[模式] 点击渠道卡片: " + ch.shortName + "（已聚焦=" + alreadyFocused
+                + "，已登录=" + (summary0 != null && summary0.loggedIn) + "）");
         if (!alreadyFocused) {
             expandedAccountsChannel = null;
         }
@@ -1237,6 +1257,7 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         if (!ChannelStore.setActiveAccount(getActivity(), gameKey, ch, accountKey)) {
+            ProxyLog.add("[账号] 切换生效账号失败: " + ch.shortName + " -> " + accountKey);
             showMessage("切换账号失败，请重新选择该账号。", StatusTone.WARNING);
             return;
         }
@@ -1250,6 +1271,8 @@ public class ProxyFragment extends android.app.Fragment {
         }
         ChannelAccountSummary summary = accounts.get(ch);
         String nick = summary == null || summary.nick == null ? "" : summary.nick.trim();
+        ProxyLog.add("[账号] 切换生效账号: " + ch.shortName + " -> " + accountKey
+                + "（" + (nick.isEmpty() ? "已登录" : nick) + "）");
         showMessage("已切换为 " + ch.shortName + " 账号「" + (nick.isEmpty() ? "已登录" : nick)
                 + "」；重进游戏或重新扫码登录后生效。", StatusTone.SUCCESS);
     }
@@ -1264,6 +1287,8 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         boolean remaining = ChannelStore.removeAccount(getActivity(), gameKey, ch, accountKey);
+        ProxyLog.add("[账号] 移除账号: " + ch.shortName + " / " + displayName + "（key=" + accountKey
+                + "），剩余=" + (remaining ? "有其他账号" : "无"));
         if (!remaining) {
             expandedAccountsChannel = null;
         }
@@ -1324,9 +1349,11 @@ public class ProxyFragment extends android.app.Fragment {
                             MpayProxyService.updateTargetIfRunning(getActivity(), target);
                         }
                         if (success) {
+                            ProxyLog.add("[账号] 切换小号成功: " + ch.shortName + " -> " + subId);
                             showMessage("已切换 " + ch.shortName + " 小号，重新冷启或点扫码登录生效。",
                                     StatusTone.SUCCESS);
                         } else {
+                            ProxyLog.add("[账号] 切换小号失败: " + ch.shortName + " -> " + subId);
                             showMessage("切换 " + ch.shortName + " 小号失败，请重新登录 " + ch.shortName + " 账号。",
                                     StatusTone.WARNING);
                         }
@@ -1518,6 +1545,7 @@ public class ProxyFragment extends android.app.Fragment {
         final String pkg = current.packageName();
         final Context appCtx = getActivity().getApplicationContext();
         inspecting = true;
+        ProxyLog.add("[检测] 开始检测「" + current.label() + "」的深链与渠道…");
         showMessage("正在检测「" + current.label() + "」的深链与渠道…", StatusTone.NEUTRAL);
         renderModes();
         notifyHostGameCard();
@@ -1549,6 +1577,9 @@ public class ProxyFragment extends android.app.Fragment {
                             inspecting = false;
                             renderAll();
                             String uri = result != null ? result.primaryDeepLinkUri() : null;
+                            ProxyLog.add("[检测] 完成: 游戏=" + current.label() + "，gameKey=" + gameKey
+                                    + "，detectedGameId=" + detected + "，支持渠道=" + channels
+                                    + "，深链=" + (uri == null || uri.trim().isEmpty() ? "无" : uri));
                             if (uri != null && !uri.trim().isEmpty()) {
                                 showMessage("选择官服或渠道服模式，强停「" + current.label()
                                         + "」后点「启动代理并冷启游戏」。", StatusTone.NEUTRAL);
@@ -1570,6 +1601,7 @@ public class ProxyFragment extends android.app.Fragment {
                             inspection = new GameProxyInspection(pkg);
                             inspecting = false;
                             renderModes();
+                            ProxyLog.add("[检测] 失败: " + current.label() + " / " + textOf(t));
                             showMessage("检测「" + current.label() + "」深链失败：" + textOf(t),
                                     StatusTone.ERROR);
                             notifyHostGameCard();
@@ -1606,11 +1638,13 @@ public class ProxyFragment extends android.app.Fragment {
             focusedChannel = ch;
             ChannelAccountSummary summary = accounts.get(ch);
             if (summary == null || !summary.loggedIn) {
+                ProxyLog.add("[模式] 选择渠道 " + ch.shortName + " 尚未登录，进入登录流程");
                 startChannelLogin(ch);
                 return;
             }
         }
         proxyMode = mode;
+        ProxyLog.add("[模式] 切换为「" + mode.displayName() + "」");
         prefs.edit().putString(PREFIX_MODE + current.packageName(), mode.id()).apply();
         renderModes();
         renderStatus();
@@ -1631,27 +1665,33 @@ public class ProxyFragment extends android.app.Fragment {
         String detected = inspection == null ? null : inspection.detectedGameId;
         ChannelConfig config = GameChannelCatalog.resolveConfig(getActivity(), pkg, detected, channel);
         if (config == null || !config.isConfigured()) {
+            ProxyLog.add("[登录] " + channel.shortName + " 未配置/不支持，无法开始登录");
             showMessage("当前游戏暂不支持『" + channel.displayName + "』。", StatusTone.WARNING);
             return;
         }
+        ProxyLog.add("[登录] 开始渠道登录: " + channel.shortName + "（方式=" + channel.authKind + "）");
         switch (channel.authKind) {
             case WEBVIEW:
                 webLoginChannel = channel;
                 webLoginGameKey = currentGameKey;
+                ProxyLog.add("[登录] 打开内置网页登录页: " + channel.shortName);
                 try {
                     getActivity().startActivityForResult(
                             ChannelWebLoginActivity.createIntent(getActivity(), channel, pkg, detected),
                             REQ_WEB_LOGIN);
                 } catch (Throwable t) {
+                    ProxyLog.add("[登录] 打开登录页失败: " + channel.shortName + " / " + textOf(t));
                     showMessage("打开登录页失败：" + textOf(t), StatusTone.ERROR);
                 }
                 break;
             case QR_TEXT:
             case QR_WEB:
             case QR_IMAGE:
+                ProxyLog.add("[登录] 打开扫码登录弹窗: " + channel.shortName);
                 showQrLoginDialog(channel, config);
                 break;
             case SMS:
+                ProxyLog.add("[登录] 打开短信登录弹窗: " + channel.shortName);
                 showSmsLoginDialog(channel, config);
                 break;
             default:
@@ -1669,6 +1709,8 @@ public class ProxyFragment extends android.app.Fragment {
         webLoginChannel = null;
         webLoginGameKey = "";
         if (resultCode != android.app.Activity.RESULT_OK || data == null) {
+            ProxyLog.add("[登录] 渠道网页登录已取消/无结果: " + (attempted == null ? "?" : attempted.shortName)
+                    + "（resultCode=" + resultCode + "）");
             if (attempted != null && attempted.authKind != ChannelAuthKind.WEBVIEW
                     && attemptedKey != null && !attemptedKey.isEmpty()) {
                 ChannelSessionManager.cancelQr(attemptedKey, attempted);
@@ -1680,6 +1722,7 @@ public class ProxyFragment extends android.app.Fragment {
         String nick = data.getStringExtra(ChannelWebLoginActivity.EXTRA_NICK);
         ChannelType channel = ChannelType.fromId(channelId);
         if (channel == null) {
+            ProxyLog.add("[登录] 渠道登录结果无效: channelId=" + channelId);
             showMessage("渠道登录结果无效。", StatusTone.ERROR);
             return;
         }
@@ -1699,6 +1742,7 @@ public class ProxyFragment extends android.app.Fragment {
         proxyMode = new ProxyTargetMode.Channel(channel);
         focusedChannel = channel;
         prefs.edit().putString(PREFIX_MODE + current.packageName(), channel.id).apply();
+        ProxyLog.add("[登录] " + channel.shortName + " 登录成功，昵称=" + nick + "，已设为当前模式");
         refreshAccountStatus();
         renderModes();
         renderStatus();
@@ -1728,6 +1772,7 @@ public class ProxyFragment extends android.app.Fragment {
 
     private void startProxyAndLaunchWithPermissionCheck() {
         if (current == null) {
+            ProxyLog.add("[代理] 启动请求被拦截：未选择目标游戏");
             showMessage("请先在上方选择目标游戏。", StatusTone.WARNING);
             if (getActivity() instanceof MainActivity) {
                 ((MainActivity) getActivity()).openGamePicker();
@@ -1735,6 +1780,7 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         if (inspection == null) {
+            ProxyLog.add("[代理] 启动请求被拦截：游戏信息仍在检测中");
             showMessage("仍在检测游戏信息，请稍候重试。", StatusTone.WARNING);
             return;
         }
@@ -1742,18 +1788,21 @@ public class ProxyFragment extends android.app.Fragment {
             ChannelType ch = ((ProxyTargetMode.Channel) proxyMode).channelType;
             ChannelAccountSummary summary = accounts.get(ch);
             if (summary == null || !summary.loggedIn) {
+                ProxyLog.add("[代理] 当前渠道 " + ch.shortName + " 未登录，转去登录流程");
                 startChannelLogin(ch);
                 return;
             }
         }
         String base = inspection.primaryDeepLinkUri();
         if (base == null || base.trim().isEmpty()) {
+            ProxyLog.add("[代理] 启动请求被拦截：「" + current.label() + "」无可用深链");
             showMessage("『" + current.label() + "』暂不支持代理模式。", StatusTone.WARNING);
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && getActivity().checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
+            ProxyLog.add("[代理] 请求通知权限（Android 13+）");
             getActivity().requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
                     REQ_POST_NOTIFICATIONS);
             return;
@@ -1771,12 +1820,15 @@ public class ProxyFragment extends android.app.Fragment {
         final Context appCtx = getActivity().getApplicationContext();
         final GameProxyInspection snapshot = inspection;
         final ProxyTargetMode mode = proxyMode;
+        ProxyLog.add("[代理] 请求启动: 游戏=" + current.label() + "（" + current.packageName()
+                + "），模式=" + mode.displayName() + "，深链=" + snapshot.primaryDeepLinkUri());
         showMessage("正在启动本地代理…", StatusTone.NEUTRAL);
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
                     int port = MpayProxyService.ensureStarted(appCtx, target);
+                    ProxyLog.add("[代理] 本地服务已启动: 127.0.0.1:" + port + "，开始拉起游戏冷启深链");
                     DeepLinkLauncher.launchColdStart(appCtx, target.packageName,
                             snapshot.deepLinkActivityName, snapshot.primaryDeepLinkUri(),
                             port, mode);
@@ -1790,6 +1842,7 @@ public class ProxyFragment extends android.app.Fragment {
                     });
                 } catch (Throwable t) {
                     final String error = textOf(t);
+                    ProxyLog.add("[代理] 启动失败: " + error);
                     main.post(new Runnable() {
                         @Override
                         public void run() {
@@ -1808,10 +1861,12 @@ public class ProxyFragment extends android.app.Fragment {
             return;
         }
         try {
+            ProxyLog.add("[代理] 打开「" + current.label() + "」应用详情页（强停）");
             DeepLinkLauncher.openAppDetailsSettings(getActivity(), current.packageName());
             showMessage("已打开「" + current.label() + "」应用详情页，请点「强行停止」。",
                     StatusTone.NEUTRAL);
         } catch (Throwable t) {
+            ProxyLog.add("[代理] 打开应用详情页失败: " + textOf(t));
             showMessage("无法打开应用详情页：" + textOf(t), StatusTone.ERROR);
         }
     }
