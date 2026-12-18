@@ -769,7 +769,7 @@ public class MainActivity extends Activity {
                 11.5f, p.textDim, false));
         card.addView(UiKit.spacer(this, 6));
 
-        card.addView(switchRow("上游方案",
+        card.addView(switchRow("上游方案(理论全适配)",
                 "开启：上游；关闭：南一框架逻辑（默认）",
                 ModuleConfig.KEY_USE_UPSTREAM, false), UiKit.matchWrap());
         card.addView(UiKit.spacer(this, 6));
@@ -832,7 +832,7 @@ public class MainActivity extends Activity {
 
         card.addView(warnBox(wide
                 ? "面具直连：所有网易游戏都会注入（通用 MuMu 伪装）；三端选择仅《光·遇》《第五人格》已验证"
-                : "仅《光·遇》《第五人格》《猫和老鼠》会注入模块，请勿在其它应用上启用本模块"));
+                : "仅《光·遇》《第五人格》《猫和老鼠》《明日之后》会注入模块，请勿在其它应用上启用本模块"));
         card.addView(UiKit.spacer(this, 8));
         card.addView(UiKit.text(this,
                 "「一键准备 iOS 登录」不受这里限制：任意开放网页桥接口的网易官服游戏都能在本页直接准备。",
@@ -1168,7 +1168,7 @@ public class MainActivity extends Activity {
                         ? "面具直连模式：所有网易游戏都会被注入，改的是「MuMu 伪装」这一层"
                         + "（渠道 + 设备标识），任何网易游戏都吃得到；而「三端自选」属于逐游戏字段，"
                         + "只有《光·遇》《第五人格》实测确认过。非游戏类网易应用已在排除表里，不会被注入。\n\n"
-                        : "框架限定模式：只有《光·遇》《第五人格》《猫和老鼠》会注入，"
+                        : "框架限定模式：只有《光·遇》《第五人格》《猫和老鼠》《明日之后》会注入，"
                         + "其它网易应用一律不动。猫和老鼠 v5.21 在 Dual Space 实测可用。\n\n")
                         + "多开 / 虚拟空间（Dual Space、元萝卜）：游戏跑在宿主进程里，"
                         + "类由沙盒自己的 ClassLoader 加载，模块会在沙盒创建游戏时再注入一次；"

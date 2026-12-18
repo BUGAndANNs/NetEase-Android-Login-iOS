@@ -2,7 +2,19 @@
 
 > 本项目移植并持续同步上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star** 支持一下：<https://github.com/Naptila/netease-ios>
 
-> 当前版本 **v9.0**（versionCode 77，2026-12-18）。上游对齐基线：`Naptila/netease-ios` **v2.0.4**（提交 `a54cd79`）。
+> 当前版本 **v9.2**（versionCode 79，2026-12-18）。上游对齐基线：`Naptila/netease-ios` **v2.0.4**（提交 `a54cd79`）。
+
+## v9.2（2026-12-18，versionCode 79）
+
+- **非上游模式明日之后固定 iOS**：默认「南一框架方案」（`FrameworkCompatHook`）新增明日之后官方包 `com.netease.mrzh` 分支，在 `Application.attach` / `Activity.onCreate` 中用真实 ClassLoader 补挂 `SdkNetease.getPlatform() → "ios"`，与猫和老鼠共用固定 iOS 逻辑；仅匹配官方包（含进程后缀与容器前后缀，不匹配 `.vivo` / `.huawei` 等独立渠道包），不装三端字段、不装渠道反射代理，全版本适用。
+- **适配范围**：`GameProfile` 白名单加入 `com.netease.mrzh`（明日之后），模块页「适配范围」与框架限定提示同步显示四款游戏（光·遇 / 第五人格 / 猫和老鼠 / 明日之后）。
+- 版本：versionCode 79 / versionName 9.2。
+
+## v9.1（2026-12-18，versionCode 78）
+
+- **非上游模式猫和老鼠固定 iOS**：默认「南一框架方案」（`FrameworkCompatHook`）新增 `com.netease.tom` 分支，在 `Application.attach` / `Activity.onCreate` 中用真实 ClassLoader 补挂 `SdkNetease.getPlatform() → "ios"`（兼容容器包名/进程前缀后缀，全版本适用）；不装三端字段、不装渠道反射代理。与第五人格固定 `pc` 共用同一套固定平台挂载逻辑，光遇行为不变。
+- **模块开关标题**：模块页「模块功能」里的开关标题由「上游方案」改为「上游方案(理论全适配)」。
+- 版本：versionCode 78 / versionName 9.1；MuMu（Android 12）实测：模块页开关标题显示「上游方案(理论全适配)」，默认关闭状态正常，适配范围卡片仍显示光遇 / 第五人格 / 猫和老鼠三款已适配。
 
 ## v9.0（2026-12-18，versionCode 77）
 

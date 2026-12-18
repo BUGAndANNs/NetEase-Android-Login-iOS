@@ -17,7 +17,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * <p><b>v5.34 起提供两套注入逻辑，由模块 App 的「上游方案」开关切换（默认关）：</b></p>
  * <ul>
  *   <li>关（默认）→ {@link FrameworkCompatHook}：照搬旧源码对光遇 / 第五人格的极简 Hook，
- *       去掉版本验证、全版本适用。</li>
+ *       去掉版本验证、全版本适用（v9.1 起猫和老鼠固定 iOS 也走这条链路）。</li>
  *   <li>开 → {@link SystemHook} + {@link ChannelHook} + {@link JsonHook}：
  *       与 Naptila/netease-mumu 完全一致的三 Hook。</li>
  * </ul>
