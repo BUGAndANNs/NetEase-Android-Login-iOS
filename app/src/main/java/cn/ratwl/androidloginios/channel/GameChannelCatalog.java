@@ -171,12 +171,15 @@ public final class GameChannelCatalog {
         final String name;
         final Set<String> packages;
         final Map<String, JSONObject> channels;
+        final Map<String, String> qrCreateParams;
 
-        CatalogGameEntry(String gameId, String name, Set<String> packages, Map<String, JSONObject> channels) {
+        CatalogGameEntry(String gameId, String name, Set<String> packages,
+                         Map<String, JSONObject> channels, Map<String, String> qrCreateParams) {
             this.gameId = gameId;
             this.name = name;
             this.packages = packages;
             this.channels = channels;
+            this.qrCreateParams = qrCreateParams;
         }
     }
 
@@ -304,7 +307,19 @@ public final class GameChannelCatalog {
                     }
                 }
             }
-            games.put(gid, new CatalogGameEntry(gid, gObj.optString("name", ""), pkgs, chMap));
+            Map<String, String> qrParams = new LinkedHashMap<>();
+            JSONObject qrObj = gObj.optJSONObject("qr_code_params");
+            if (qrObj != null) {
+                java.util.Iterator<String> qk = qrObj.keys();
+                while (qk.hasNext()) {
+                    String k = qk.next();
+                    Object v = qrObj.opt(k);
+                    if (k != null && !k.trim().isEmpty() && v != null && v != JSONObject.NULL) {
+                        qrParams.put(k, String.valueOf(v));
+                    }
+                }
+            }
+            games.put(gid, new CatalogGameEntry(gid, gObj.optString("name", ""), pkgs, chMap, qrParams));
         }
         if (games.isEmpty()) return null;
         String rawVersion = root.opt("version") != null ? root.opt("version").toString().trim() : "";
@@ -530,6 +545,22 @@ public final class GameChannelCatalog {
             if (match) return entry.gameId;
         }
         return shortDetected.isEmpty() ? packageName : shortDetected;
+    }
+
+    /**
+     * 按游戏返回 create_login 的自定义扫码参数（如阴阳师 g37 的 cv/app_channel）。
+     * 未配置时返回空 Map，调用方回退默认 cv=c3.15.0。
+     */
+    public static Map<String, String> resolveQrCreateParams(Context context, String packageName, String detectedGameId) {
+        Map<String, CatalogGameEntry> catalog = loadCatalog(context).games;
+        String gameId = resolveGameIdForPackage(context, packageName, detectedGameId);
+        CatalogGameEntry entry = catalog.get(gameId);
+        if (entry == null) {
+            for (CatalogGameEntry e : catalog.values()) {
+                if (e.packages.contains(packageName)) { entry = e; break; }
+            }
+        }
+        return entry == null ? java.util.Collections.<String, String>emptyMap() : entry.qrCreateParams;
     }
 
     public static ChannelConfig resolveConfig(Context context, String packageName, String detectedGameId, ChannelType channel) {

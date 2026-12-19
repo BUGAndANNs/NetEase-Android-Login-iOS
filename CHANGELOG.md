@@ -2,7 +2,13 @@
 
 > 本项目移植并持续同步上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star** 支持一下：<https://github.com/Naptila/netease-ios>
 
-> 当前版本 **v9.2**（versionCode 79，2026-12-18）。上游对齐基线：`Naptila/netease-ios` **v2.0.4**（提交 `a54cd79`）。
+> 当前版本 **v9.3**（versionCode 80，2026-12-19）。上游对齐基线：`Naptila/netease-ios` **v2.0.6**（提交 `927118b`）。
+
+## v9.3（2026-12-19，versionCode 80）
+
+- **同步上游 v2.0.6 分游戏扫码参数**：`assets/channel_catalog.json` 升至 2.0.6、`config_version` 3，为阴阳师 `g37` 增加 `qr_code_params`（`cv=a5.21.0`、`app_channel=netease.mumumnqmacos_cps_dev`、`qrcode_channel_type=3`）。
+- **代理按游戏改写扫码参数**：`GameChannelCatalog` 新增 `resolveQrCreateParams()` 解析并按游戏返回参数；`MpayProxyServer` 转发 `/api/qrcode/create_login` 时按游戏改写（同时支持 URL query 与 POST form 体），未配置的游戏回退 `cv=c3.15.0`，行为不变。
+- 版本：versionCode 80 / versionName 9.3。
 
 ## v9.2（2026-12-18，versionCode 79）
 

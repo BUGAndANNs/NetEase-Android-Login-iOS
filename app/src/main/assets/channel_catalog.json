@@ -1,8 +1,8 @@
 {
-  "version": "2.0.4",
-  "config_version": 2,
-  "updated_at": "2026-12-17",
-  "changelog": "1. 新增可选「悬浮窗防冻结」功能（代理模式与经典模式共用），减少切回游戏时后台被系统冻结\n2. 代理模式悬浮窗支持游戏内快捷切换安卓/iOS 官服、已登录渠道服及一键停止代理\n3. 优化界面状态图标与文案精简，展示更清晰",
+  "version": "2.0.6",
+  "config_version": 3,
+  "updated_at": "2026-12-19",
+  "changelog": "- 新增分游戏扫码参数配置支持，单独适配《阴阳师》扫码登录参数（不影响其他网易游戏）",
   "games": {
     "ba2": {
       "package": "com.netease.ms",
@@ -161,6 +161,11 @@
     },
     "g37": {
       "package": "com.netease.onmyoji",
+      "qr_code_params": {
+        "cv": "a5.21.0",
+        "app_channel": "netease.mumumnqmacos_cps_dev",
+        "qrcode_channel_type": "3"
+      },
       "channels": {
         "huawei": {
           "appId": "10531189",

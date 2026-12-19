@@ -271,13 +271,50 @@ public class MpayProxyServer {
         }
 
         // ── 转发到真实服务 service.mkey.163.com ──
-        String forwardTarget = path.endsWith("/api/qrcode/create_login")
-                ? replaceQueryParam(target, "cv", MPAY_QR_CV) : target;
+        String forwardTarget = target;
+        byte[] forwardBody = reqBody;
+        String qrRewriteNote = "";
+        if (path.endsWith("/api/qrcode/create_login")) {
+            boolean isFormPost = "POST".equalsIgnoreCase(method)
+                    && reqBody != null && reqBody.length > 0
+                    && headerValue(headers, "content-type").toLowerCase(Locale.US)
+                            .contains("application/x-www-form-urlencoded");
+            String rawBodyStr = isFormPost ? new String(reqBody, StandardCharsets.UTF_8) : "";
+            String reqGameId = current != null && current.detectedGameId != null
+                    && !current.detectedGameId.trim().isEmpty()
+                    ? current.detectedGameId : getQueryParam(query, "game_id");
+            if ((reqGameId == null || reqGameId.isEmpty()) && !rawBodyStr.isEmpty()) {
+                reqGameId = getQueryParam(rawBodyStr, "game_id");
+            }
+            Map<String, String> customParams = GameChannelCatalog.resolveQrCreateParams(
+                    appContext, current == null ? "" : current.packageName, reqGameId);
+            Map<String, String> paramsToApply = customParams.isEmpty()
+                    ? java.util.Collections.singletonMap("cv", MPAY_QR_CV) : customParams;
+            if (isFormPost) {
+                String bodyStr = rawBodyStr;
+                for (Map.Entry<String, String> e : paramsToApply.entrySet()) {
+                    bodyStr = replaceFormParam(bodyStr, e.getKey(), e.getValue());
+                }
+                forwardBody = bodyStr.getBytes(StandardCharsets.UTF_8);
+            }
+            if (!isFormPost || (query != null && !query.isEmpty())) {
+                for (Map.Entry<String, String> e : paramsToApply.entrySet()) {
+                    forwardTarget = replaceQueryParam(forwardTarget, e.getKey(), e.getValue());
+                }
+            }
+            StringBuilder note = new StringBuilder(" [");
+            boolean first = true;
+            for (Map.Entry<String, String> e : paramsToApply.entrySet()) {
+                if (!first) note.append(", ");
+                note.append(e.getKey()).append('=').append(e.getValue());
+                first = false;
+            }
+            qrRewriteNote = note.append(']').toString();
+        }
         long t0 = System.currentTimeMillis();
         String modeTag = mode.displayName();
-        String cvNote = !forwardTarget.equals(target) ? " [cv=" + MPAY_QR_CV + "]" : "";
-        ProxyLog.add(">> [" + modeTag + "] " + method + " " + path + cvNote);
-        UpstreamResult up = forwardToUpstream(method, forwardTarget, headers, reqBody);
+        ProxyLog.add(">> [" + modeTag + "] " + method + " " + path + qrRewriteNote);
+        UpstreamResult up = forwardToUpstream(method, forwardTarget, headers, forwardBody);
         long dt = System.currentTimeMillis() - t0;
         String errHint = "";
         if (up.statusCode >= 400 && up.body.length > 0 && path.contains("/qrcode/")) {
@@ -289,7 +326,7 @@ public class MpayProxyServer {
                 if (!c.isEmpty() || !r.isEmpty()) errHint = " [code=" + c + " " + r + "]";
             } catch (Throwable ignored) {}
         }
-        ProxyLog.add("[" + modeTag + "] " + method + " " + path + cvNote + " -> HTTP "
+        ProxyLog.add("[" + modeTag + "] " + method + " " + path + qrRewriteNote + " -> HTTP "
                 + up.statusCode + " (" + up.body.length + "B, " + dt + "ms)" + errHint);
 
         if (up.statusCode == 200 && matchesConfigPath(path)) {
@@ -690,29 +727,46 @@ public class MpayProxyServer {
         return bos.toByteArray();
     }
 
-    private static String replaceQueryParam(String target, String key, String value) {
-        int qIdx = target.indexOf('?');
-        if (qIdx < 0) return target + "?" + key + "=" + value;
-        String base = target.substring(0, qIdx);
-        String rawQuery = target.substring(qIdx + 1);
+    private static String headerValue(Map<String, String> headers, String name) {
+        if (headers == null) return "";
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) {
+                return e.getValue() == null ? "" : e.getValue();
+            }
+        }
+        return "";
+    }
+
+    private static String replaceFormParam(String rawParams, String key, String value) {
+        String encodedValue = Uri.encode(value);
         java.util.List<String> parts = new java.util.ArrayList<>();
-        if (!rawQuery.isEmpty()) java.util.Collections.addAll(parts, rawQuery.split("&"));
+        if (rawParams != null && !rawParams.isEmpty()) {
+            java.util.Collections.addAll(parts, rawParams.split("&"));
+        }
         boolean replaced = false;
         for (int i = 0; i < parts.size(); i++) {
             int eq = parts.get(i).indexOf('=');
             String k = eq >= 0 ? parts.get(i).substring(0, eq) : parts.get(i);
             if (k.equals(key)) {
-                parts.set(i, key + "=" + value);
+                parts.set(i, key + "=" + encodedValue);
                 replaced = true;
             }
         }
-        if (!replaced) parts.add(key + "=" + value);
-        StringBuilder sb = new StringBuilder(base).append('?');
+        if (!replaced) parts.add(key + "=" + encodedValue);
+        StringBuilder sb = new StringBuilder();
         for (int i = 0; i < parts.size(); i++) {
             if (i > 0) sb.append('&');
             sb.append(parts.get(i));
         }
         return sb.toString();
+    }
+
+    private static String replaceQueryParam(String target, String key, String value) {
+        int qIdx = target.indexOf('?');
+        if (qIdx < 0) return target + "?" + key + "=" + Uri.encode(value);
+        String base = target.substring(0, qIdx);
+        String rawQuery = target.substring(qIdx + 1);
+        return base + "?" + replaceFormParam(rawQuery, key, value);
     }
 
     private static String getQueryParam(String query, String key) {
