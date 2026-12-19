@@ -1,7 +1,6 @@
 package cn.ratwl.androidloginios;
 
 import android.app.Application;
-import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Process;
 
@@ -23,7 +22,7 @@ public class LoginApplication extends Application {
         FileLog.init(this);
         installCrashHandler();
         ProxyLog.add("================ 网易iOS登录 启动 ================");
-        ProxyLog.add("版本: " + versionName() + " (" + versionCode() + ")  设备: "
+        ProxyLog.add("版本: " + ModuleInfo.versionLabel(this) + "  设备: "
                 + Build.MANUFACTURER + " " + Build.MODEL + "  Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")");
         String path = FileLog.path();
@@ -44,7 +43,7 @@ public class LoginApplication extends Application {
                     String header = "时间: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
                             .format(new Date())
                             + "\n线程: " + thread.getName() + " (id=" + thread.getId() + ")"
-                            + "\n版本: " + versionName() + " (" + versionCode() + ")"
+                            + "\n版本: " + ModuleInfo.versionLabel(LoginApplication.this)
                             + "\n设备: " + Build.MANUFACTURER + " " + Build.MODEL
                             + " / Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
                     FileLog.writeCrash(header, error);
@@ -58,24 +57,5 @@ public class LoginApplication extends Application {
                 }
             }
         });
-    }
-
-    private String versionName() {
-        try {
-            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return info.versionName == null ? "?" : info.versionName;
-        } catch (Throwable t) {
-            return "?";
-        }
-    }
-
-    private long versionCode() {
-        try {
-            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    ? info.getLongVersionCode() : info.versionCode;
-        } catch (Throwable t) {
-            return -1;
-        }
     }
 }

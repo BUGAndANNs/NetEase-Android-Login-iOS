@@ -1,6 +1,8 @@
 package cn.ratwl.androidloginios;
 
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 
 /**
  * 模块自身信息与对外常量。
@@ -9,8 +11,8 @@ public final class ModuleInfo {
     private ModuleInfo() {
     }
 
-    /** 当前版本名，注入进程无 Context 时也能打日志。 */
-    public static final String VERSION = "9.4";
+    /** 当前版本名（不带 versionCode），注入进程读不到包信息时兜底打日志。 */
+    public static final String VERSION = "0.9.5";
 
     /** 公众号 */
     public static final String WECHAT_PUBLIC_ACCOUNT = "CNRatwl";
@@ -24,8 +26,40 @@ public final class ModuleInfo {
     /** 模块自身版本名，读不到时返回 "--"。 */
     public static String versionName(Context context) {
         try {
-            return context.getPackageManager()
+            String name = context.getPackageManager()
                     .getPackageInfo(context.getPackageName(), 0).versionName;
+            return name == null || name.trim().isEmpty() ? "--" : name.trim();
+        } catch (Throwable t) {
+            return "--";
+        }
+    }
+
+    /** 模块自身 versionCode，读不到时返回 -1。 */
+    public static long versionCode(Context context) {
+        try {
+            PackageInfo info = context.getPackageManager()
+                    .getPackageInfo(context.getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** 规范显示：versionName(versionCode)，如 0.9.5(82)。 */
+    public static String versionLabel(Context context) {
+        return versionLabelForPackage(context, context.getPackageName());
+    }
+
+    /** 读取任意已安装包的规范版本显示，供注入进程读取模块自身版本。 */
+    public static String versionLabelForPackage(Context context, String packageName) {
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(packageName, 0);
+            String name = info.versionName == null ? "" : info.versionName.trim();
+            if (name.isEmpty()) return "--";
+            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+            return code >= 0 ? name + "(" + code + ")" : name;
         } catch (Throwable t) {
             return "--";
         }

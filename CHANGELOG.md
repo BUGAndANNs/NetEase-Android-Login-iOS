@@ -2,7 +2,14 @@
 
 > 本项目移植并持续同步上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star** 支持一下：<https://github.com/Naptila/netease-ios>
 
-> 当前版本 **v9.4**（versionCode 81，2026-12-19）。上游对齐基线：`Naptila/netease-ios` **v2.1.0**（提交 `5960464`）。
+> 当前版本 **0.9.5(82)**（versionName 0.9.5 / versionCode 82，2026-12-19）。上游对齐基线：`Naptila/netease-ios` **v2.1.0**（提交 `5960464`）。
+
+## 0.9.5(82)（2026-12-19）
+
+- **版本号显示规范化**：版本名由 `9.4` 改为 `0.9.x` 规范格式，界面与日志统一为 `versionName(versionCode)`（当前 `0.9.5(82)`）；覆盖模块版本卡片、版本与更新卡片、更新弹窗、检查更新提示、启动/崩溃日志与模块加载日志。
+- **更新检测兼容**：解析支持 `versionName(versionCode)` 构建号，版本名相同时按 versionCode 比较；旧两段式版本号（如 `9.4`）等价映射为新格式 `0.9.4`，避免改格式后被旧 Release `v9.4` 误判为有更新；渠道目录版本仅在符合本项目 `0.x` 版本体系时参与更新判断。
+- **版本号规则**：格式固定为 `版本名(versionCode)`。当前正式版 `0.9.5(82)`，下一轮修改的测试包保持版本名 `0.9.5`，只递增 `versionCode`：`0.9.5(83)`、`0.9.5(84)` …直到自测通过；正式发布时版本名升一位、`versionCode` 再 +1，即 `0.9.6(85)`；再下一轮测试从 `0.9.6(86)` 开始，依次类推。
+- 版本：versionCode 82 / versionName 0.9.5。
 
 ## v9.4（2026-12-19，versionCode 81）
 

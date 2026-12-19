@@ -1,6 +1,8 @@
 package cn.ratwl.androidloginios.channel;
 
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -209,14 +211,19 @@ public final class GameChannelCatalog {
 
     public static String formatVersionLabel(String version) {
         String trimmed = version == null ? "" : version.trim();
-        if (trimmed.isEmpty()) return "v0";
-        return trimmed.startsWith("v") || trimmed.startsWith("V") ? trimmed : "v" + trimmed;
+        if (trimmed.startsWith("v") || trimmed.startsWith("V")) trimmed = trimmed.substring(1).trim();
+        return trimmed.isEmpty() ? "0" : trimmed;
     }
 
     private static final class ParsedVersion {
         final List<Integer> numbers;
         final String suffix;
-        ParsedVersion(List<Integer> numbers, String suffix) { this.numbers = numbers; this.suffix = suffix; }
+        final Integer build;
+        ParsedVersion(List<Integer> numbers, String suffix, Integer build) {
+            this.numbers = numbers;
+            this.suffix = suffix;
+            this.build = build;
+        }
     }
 
     private static ParsedVersion parseVersion(String raw) {
@@ -225,6 +232,19 @@ public final class GameChannelCatalog {
         if (cleaned.startsWith("v")) cleaned = cleaned.substring(1);
         if (cleaned.startsWith("V")) cleaned = cleaned.substring(1);
         cleaned = cleaned.trim();
+        if (cleaned.isEmpty()) return null;
+        // 规范格式 versionName(versionCode)，如 0.9.4(81)；括号内为构建号。
+        Integer build = null;
+        int openParen = cleaned.lastIndexOf('(');
+        int closeParen = cleaned.lastIndexOf(')');
+        if (openParen >= 0 && closeParen == cleaned.length() - 1 && closeParen > openParen + 1) {
+            try {
+                int code = Integer.parseInt(cleaned.substring(openParen + 1, closeParen).trim());
+                if (code < 0) return null;
+                build = code;
+                cleaned = cleaned.substring(0, openParen).trim();
+            } catch (Throwable t) { return null; }
+        }
         if (cleaned.isEmpty()) return null;
         int dashIdx = cleaned.indexOf('-');
         String core = dashIdx >= 0 ? cleaned.substring(0, dashIdx) : cleaned;
@@ -239,10 +259,22 @@ public final class GameChannelCatalog {
             } catch (Throwable t) { return null; }
         }
         if (numbers.isEmpty()) return null;
-        return new ParsedVersion(numbers, suffix);
+        // 旧版两段式版本号（如 9.4）等价于新格式 0.9.4，避免改格式后被旧 Release 误判为有更新。
+        if (numbers.size() == 2 && numbers.get(0) > 0) {
+            List<Integer> normalized = new ArrayList<>(3);
+            normalized.add(0);
+            normalized.addAll(numbers);
+            numbers = normalized;
+        }
+        return new ParsedVersion(numbers, suffix, build);
     }
 
     public static boolean isValidVersion(String raw) { return parseVersion(raw) != null; }
+
+    private static boolean isOwnVersionScheme(String raw) {
+        ParsedVersion parsed = parseVersion(raw);
+        return parsed != null && !parsed.numbers.isEmpty() && parsed.numbers.get(0) == 0;
+    }
 
     public static int compareVersion(String a, String b) {
         ParsedVersion pa = parseVersion(a);
@@ -256,10 +288,15 @@ public final class GameChannelCatalog {
             int nb = i < pb.numbers.size() ? pb.numbers.get(i) : 0;
             if (na != nb) return Integer.compare(na, nb);
         }
-        if (pa.suffix.isEmpty() && pb.suffix.isEmpty()) return 0;
-        if (pa.suffix.isEmpty()) return 1;
-        if (pb.suffix.isEmpty()) return -1;
-        return pa.suffix.compareToIgnoreCase(pb.suffix);
+        if (!pa.suffix.isEmpty() || !pb.suffix.isEmpty()) {
+            if (pa.suffix.isEmpty()) return 1;
+            if (pb.suffix.isEmpty()) return -1;
+            int suffixCmp = pa.suffix.compareToIgnoreCase(pb.suffix);
+            if (suffixCmp != 0) return suffixCmp;
+        }
+        // 版本名相同时用括号里的 versionCode 比较；任一方未带构建号则只比较版本名。
+        if (pa.build != null && pb.build != null) return Integer.compare(pa.build, pb.build);
+        return 0;
     }
 
     private static String unwrapIfGitHubContentsEnvelope(String rawText) {
@@ -437,16 +474,19 @@ public final class GameChannelCatalog {
     public static AppUpdateCheck checkAppUpdateDetailed(Context context, CatalogMeta syncedCatalogMeta) {
         String currentAppVersion;
         try {
-            currentAppVersion = context.getApplicationContext().getPackageManager()
-                    .getPackageInfo(context.getPackageName(), 0).versionName;
-            if (currentAppVersion == null) currentAppVersion = "";
-            currentAppVersion = currentAppVersion.trim();
+            PackageInfo info = context.getApplicationContext().getPackageManager()
+                    .getPackageInfo(context.getPackageName(), 0);
+            String name = info.versionName == null ? "" : info.versionName.trim();
+            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+            currentAppVersion = name.isEmpty() ? "" : (code >= 0 ? name + "(" + code + ")" : name);
         } catch (Throwable t) { currentAppVersion = ""; }
         if (!isValidVersion(currentAppVersion)) return new AppUpdateCheck(null, false);
 
         CatalogMeta meta = syncedCatalogMeta != null
                 ? syncedCatalogMeta : loadCatalog(context.getApplicationContext()).meta;
-        boolean catalogNewer = isValidVersion(meta.version)
+        // 目录的 version 是上游版本体系（2.x），只在符合本项目 0.x 版本体系时才参与更新判断。
+        boolean catalogNewer = isOwnVersionScheme(meta.version)
                 && compareVersion(meta.version, currentAppVersion) > 0;
         String catalogChangelog = catalogNewer && meta.changelog != null
                 ? meta.changelog.trim() : "";

@@ -41,7 +41,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
             return;
         }
 
-        HookLogger.log("模块加载 v" + ModuleInfo.VERSION
+        HookLogger.log("模块加载 " + moduleVersionLabel()
                 + " pkg=" + lpparam.packageName
                 + " proc=" + lpparam.processName);
 
@@ -70,6 +70,19 @@ public class XposedEntry implements IXposedHookLoadPackage {
         }
 
         installActivationToast(modeHolder[0], prefHolder[0]);
+    }
+
+    /** 注入进程里读取模块自身安装版本（0.9.5(82)），读不到时退回编译期版本名。 */
+    private static String moduleVersionLabel() {
+        try {
+            android.content.Context app = android.app.AndroidAppHelper.currentApplication();
+            if (app != null) {
+                String label = ModuleInfo.versionLabelForPackage(app, "cn.ratwl.androidloginios");
+                if (!"--".equals(label)) return label;
+            }
+        } catch (Throwable ignored) {
+        }
+        return ModuleInfo.VERSION;
     }
 
     /** 可见性层：弹一次「已生效 + 作者信息 + 真实模式」，只挂 Activity.onCreate。 */

@@ -845,7 +845,7 @@ public class MainActivity extends Activity {
             card.addView(adaptRow(profile, true), UiKit.matchWrap());
             card.addView(UiKit.spacer(this, 8));
         }
-        card.addView(UiKit.text(this, "模块版本：" + ModuleInfo.versionName(this), 11f,
+        card.addView(UiKit.text(this, "模块版本：" + ModuleInfo.versionLabel(this), 11f,
                 p.textDim, false));
         scopeBox.addView(card, UiKit.matchWrap());
     }
@@ -1131,7 +1131,7 @@ public class MainActivity extends Activity {
         updateHead.addView(UiKit.text(this, "版本与更新", 15f, p.text, true),
                 UiKit.weightedWrap(1f));
         updateHead.addView(UiKit.chip(this,
-                "当前 " + GameChannelCatalog.formatVersionLabel(ModuleInfo.versionName(this)),
+                "当前 " + ModuleInfo.versionLabel(this),
                 p.primary, p.primaryContainer));
         updateCard.addView(updateHead, UiKit.matchWrap());
         updateCard.addView(UiKit.spacer(this, 4));
@@ -1255,7 +1255,7 @@ public class MainActivity extends Activity {
                 } else if (manual) {
                     if (result.remoteReached) {
                         toast("当前已是最新版本（"
-                                + GameChannelCatalog.formatVersionLabel(ModuleInfo.versionName(this))
+                                + ModuleInfo.versionLabel(this)
                                 + "）。");
                     } else {
                         toast("网络异常，暂时无法检查更新，请检查网络后重试。");
