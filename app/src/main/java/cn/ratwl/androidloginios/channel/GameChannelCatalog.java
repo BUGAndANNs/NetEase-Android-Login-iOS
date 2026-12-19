@@ -153,17 +153,25 @@ public final class GameChannelCatalog {
                 "ghfast", "https://ghfast.top/" + GITHUB_LATEST_RELEASE_API, headers, 3500, 5000));
     }
 
+    /**
+     * 受控热更新的配置源：只读我们自己的仓库，不直连上游。
+     * 上游配置经人工审核后由维护者 push 到这里，用户启动 App 静默拉取。
+     */
+    private static final String OWN_CATALOG_RAW =
+            "https://raw.githubusercontent.com/BUGAndANNs/NetEase-Android-Login-iOS/main/app/src/main/assets/channel_catalog.json";
+    private static final String OWN_CATALOG_API =
+            "https://api.github.com/repos/BUGAndANNs/NetEase-Android-Login-iOS/contents/app/src/main/assets/channel_catalog.json?ref=main";
+
     private static final List<RemoteEndpoint> REMOTE_ENDPOINTS = new ArrayList<>();
     static {
-        REMOTE_ENDPOINTS.add(new RemoteEndpoint("GitHub API",
-                "https://api.github.com/repos/Naptila/netease-ios/contents/app/src/main/assets/channel_catalog.json?ref=main",
-                mapOf("Accept", "application/vnd.github.raw+json", "X-GitHub-Api-Version", "2022-11-28"), 5000, 8000));
-        REMOTE_ENDPOINTS.add(new RemoteEndpoint("GitHub Raw",
-                "https://raw.githubusercontent.com/Naptila/netease-ios/main/app/src/main/assets/channel_catalog.json",
+        REMOTE_ENDPOINTS.add(new RemoteEndpoint("自有仓库 Raw", OWN_CATALOG_RAW,
                 mapOf("Accept", "application/json"), 5000, 8000));
-        REMOTE_ENDPOINTS.add(new RemoteEndpoint("dl.naptila.cc",
-                "https://dl.naptila.cc/netease-ios/channel_catalog.json",
-                mapOf("Accept", "application/json"), 6000, 10000));
+        REMOTE_ENDPOINTS.add(new RemoteEndpoint("自有仓库 API", OWN_CATALOG_API,
+                mapOf("Accept", "application/vnd.github.raw+json", "X-GitHub-Api-Version", "2022-11-28"), 5000, 8000));
+        REMOTE_ENDPOINTS.add(new RemoteEndpoint("gh-proxy", GITHUB_MIRROR_PREFIX + OWN_CATALOG_RAW,
+                mapOf("Accept", "application/json"), 5000, 8000));
+        REMOTE_ENDPOINTS.add(new RemoteEndpoint("ghfast", "https://ghfast.top/" + OWN_CATALOG_RAW,
+                mapOf("Accept", "application/json"), 5000, 8000));
     }
 
     private static final class CatalogGameEntry {
@@ -300,7 +308,7 @@ public final class GameChannelCatalog {
                     JSONObject cfg = chObj.optJSONObject(chId);
                     if (cfg != null) {
                         chMap.put(chId, cfg);
-                        for (String pkgKey : new String[]{"packageName", "gamePackage", "bid"}) {
+                        for (String pkgKey : new String[]{"packageName", "gamePackage", "bid", "package_name"}) {
                             String pv = cfg.optString(pkgKey, "");
                             if (!pv.trim().isEmpty()) pkgs.add(pv);
                         }
@@ -405,11 +413,16 @@ public final class GameChannelCatalog {
                             + parsed.meta.configVersion + " (" + endpoint.label + ", " + parsed.meta.gameCount + " 款)");
                     return CatalogSyncResult.updated(current.meta.configVersion, parsed.meta, endpoint.label);
                 }
+                ProxyLog.add("[热更新] " + endpoint.label + " 云端 cfg v"
+                        + parsed.meta.configVersion + " 不高于本地 cfg v" + current.meta.configVersion
+                        + "，使用现有配置");
                 return CatalogSyncResult.upToDate(parsed.meta);
             } catch (Exception e) {
                 lastError = endpoint.label + ": " + (e.getMessage() != null ? e.getMessage() : "请求失败");
+                ProxyLog.add("[热更新] " + lastError);
             }
         }
+        ProxyLog.add("[热更新] 所有线路失败，回退内置配置: " + lastError);
         return CatalogSyncResult.failed(lastError);
     }
 

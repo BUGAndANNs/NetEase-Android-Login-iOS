@@ -163,6 +163,9 @@ public class MainActivity extends Activity {
         ProxyLog.add("[界面] 主界面已创建：标签页=" + tabLabel(currentTab)
                 + "，目标游戏=" + (current == null ? "未选择"
                 : current.label() + " (" + current.packageName() + ")"));
+        // 受控热更新：后台静默同步渠道配置（只读我们自己的仓库，失败静默回退内置）
+        new Thread(() -> GameChannelCatalog.syncFromCloud(getApplicationContext()),
+                "catalog-hot-update").start();
         checkForAppUpdate(false);
     }
 

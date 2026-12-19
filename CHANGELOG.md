@@ -2,7 +2,14 @@
 
 > 本项目移植并持续同步上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star** 支持一下：<https://github.com/Naptila/netease-ios>
 
-> 当前版本 **v9.3**（versionCode 80，2026-12-19）。上游对齐基线：`Naptila/netease-ios` **v2.0.6**（提交 `927118b`）。
+> 当前版本 **v9.4**（versionCode 81，2026-12-19）。上游对齐基线：`Naptila/netease-ios` **v2.1.0**（提交 `5960464`）。
+
+## v9.4（2026-12-19，versionCode 81）
+
+- **同步上游 v2.1.0 渠道配置格式**：上游把渠道配置字段统一为 snake_case（`appId`→`app_id` 等）；`ChannelConfig.fromJson` 新增字段归一映射，转换回项目内部驼峰名，`package_name` 按渠道还原（vivo→`gamePackage`、4399→`bid`、其他→`packageName`），Provider 与 `isConfigured()` 无需改动，新旧命名均兼容。
+- **渠道目录升级 2.1.0**：内置目录换为上游 v2.1.0 配置数据（49 款游戏），保留阴阳师扫码参数，新增《实况足球》华为 / 九游 / 荣耀渠道；剔除上游的强制更新（`min_app_version`）、镜像下载（`mirror_url`）与更新说明字段，仅保留纯配置数据。
+- **受控热更新**：启动时后台静默同步渠道配置，数据源仅指向本项目自有仓库（GitHub Raw / API + gh-proxy / ghfast 反代回退），不直连上游；版本更高才覆盖本地缓存并刷新，失败静默回退内置，全程写 `[热更新]` 日志。上游配置经人工审核后由维护者合入本项目仓库，用户无需更新 APK 即可获得新游戏 / 渠道配置。
+- 版本：versionCode 81 / versionName 9.4。
 
 ## v9.3（2026-12-19，versionCode 80）
 

@@ -179,18 +179,54 @@ public final class ChannelModels {
             }
         }
 
+        /**
+         * 上游 v2.1.0 起渠道目录字段统一为 snake_case；这里归一回本项目内部的驼峰字段名，
+         * 使 Provider / isConfigured 无需改动。旧驼峰配置（内置目录、用户自定义）同样兼容。
+         */
+        private static final Map<String, String> SNAKE_TO_CAMEL = new LinkedHashMap<>();
+        static {
+            SNAKE_TO_CAMEL.put("sdk_version", "sdkVersion");
+            SNAKE_TO_CAMEL.put("game_key", "gameKey");
+            SNAKE_TO_CAMEL.put("game_version", "gameVersion");
+            SNAKE_TO_CAMEL.put("game_version_code", "gameVersionCode");
+            SNAKE_TO_CAMEL.put("bili_game_id", "biliGameId");
+            SNAKE_TO_CAMEL.put("app_key", "appKey");
+            SNAKE_TO_CAMEL.put("app_id", "appId");
+            SNAKE_TO_CAMEL.put("cp_id", "cpId");
+            SNAKE_TO_CAMEL.put("wx_app_id", "wxAppId");
+            SNAKE_TO_CAMEL.put("offer_id", "offerId");
+            SNAKE_TO_CAMEL.put("uc_game_id", "ucGameId");
+            SNAKE_TO_CAMEL.put("version_code", "versionCode");
+            SNAKE_TO_CAMEL.put("version_name", "versionName");
+        }
+
+        private static String normalizeChannelKey(String raw, ChannelType channel) {
+            if (raw == null) return "";
+            // 上游把 vivo 的 gamePackage、4399 的 bid、其他渠道的 packageName 统一改成 package_name，
+            // 这里按渠道还原成项目内各自期望的字段名，避免 vivo / 4399 读不到包名。
+            if (raw.equals("package_name")) {
+                if (channel == ChannelType.VIVO) return "gamePackage";
+                if (channel == ChannelType.M4399) return "bid";
+                return "packageName";
+            }
+            String camel = SNAKE_TO_CAMEL.get(raw);
+            return camel != null ? camel : raw;
+        }
+
         public static ChannelConfig fromJson(ChannelType channel, JSONObject obj, boolean isCustom) {
             Map<String, String> map = new LinkedHashMap<>();
             java.util.Iterator<String> iter = obj.keys();
             while (iter.hasNext()) {
-                String key = iter.next();
+                String rawKey = iter.next();
+                String key = normalizeChannelKey(rawKey, channel);
                 if (key.equals("sdkVersion")) continue;
-                Object value = obj.opt(key);
+                Object value = obj.opt(rawKey);
                 if (value != null && value != JSONObject.NULL) {
                     map.put(key, value.toString());
                 }
             }
             String sdkVer = obj.optString("sdkVersion", "");
+            if (sdkVer.trim().isEmpty()) sdkVer = obj.optString("sdk_version", "");
             if (sdkVer.trim().isEmpty()) sdkVer = defaultSdkVersion(channel);
             return new ChannelConfig(channel, sdkVer, map, isCustom);
         }
