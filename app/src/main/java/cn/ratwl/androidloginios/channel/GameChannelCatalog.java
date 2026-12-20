@@ -29,7 +29,7 @@ import cn.ratwl.androidloginios.channel.ChannelModels.ChannelConfig;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
 import cn.ratwl.androidloginios.proxy.ProxyLog;
 
-/** 渠道目录（上游 Kotlin GameChannelCatalog.kt 的 Java 移植，含内置 + 云端同步 + 更新检查）。 */
+/** 渠道目录：内置配置 + 云端静默同步 + 应用更新检查（移植自上游 GameChannelCatalog.kt）。 */
 public final class GameChannelCatalog {
 
     private GameChannelCatalog() {}
@@ -37,11 +37,11 @@ public final class GameChannelCatalog {
     private static final String ASSET_FILE_NAME = "channel_catalog.json";
     private static final String CLOUD_CACHE_FILE_NAME = "channel_catalog_cloud.json";
     private static final int MAX_REMOTE_BYTES = 2 * 1024 * 1024;
-    /** 对齐上游 v2.0.4：目录同步请求的 User-Agent 使用目录版本。 */
+    /** 目录同步请求的 User-Agent，使用目录版本号（上游 v2.0.4 起）。 */
     private static final String CATALOG_USER_AGENT_VERSION = "2.0.4";
     public static final String DEFAULT_GITHUB_RELEASES_URL =
             "https://github.com/BUGAndANNs/NetEase-Android-Login-iOS/releases/latest";
-    /** 国内网络不佳时用于镜像访问 Release 页 / 资源的前缀（可替换为其它支持 GitHub 的反代）。 */
+    /** 国内访问 GitHub 不稳，Release 链接走这个前缀（可换成其它反代）。 */
     public static final String GITHUB_MIRROR_PREFIX = "https://gh-proxy.com/";
 
     public enum CatalogSource { BUNDLED, CLOUD }
@@ -141,7 +141,7 @@ public final class GameChannelCatalog {
     private static final String GITHUB_LATEST_RELEASE_API =
             "https://api.github.com/repos/BUGAndANNs/NetEase-Android-Login-iOS/releases/latest";
 
-    /** 更新检测多线路：GitHub 官方直连优先，失败后依次走国内可访问的 GitHub 反代。 */
+    /** 应用更新检测线路：GitHub API 优先，失败再走 gh-proxy、ghfast。 */
     private static final List<RemoteEndpoint> GITHUB_LATEST_RELEASE_ENDPOINTS = new ArrayList<>();
     static {
         Map<String, String> headers = mapOf(
@@ -156,8 +156,8 @@ public final class GameChannelCatalog {
     }
 
     /**
-     * 受控热更新的配置源：只读我们自己的仓库，不直连上游。
-     * 上游配置经人工审核后由维护者 push 到这里，用户启动 App 静默拉取。
+     * 受控热更新的配置源：只读我们自己的仓库，不连上游。
+     * 上游配置人工审核后 push 到这里，App 启动时静默拉取。
      */
     private static final String OWN_CATALOG_RAW =
             "https://raw.githubusercontent.com/BUGAndANNs/NetEase-Android-Login-iOS/main/app/src/main/assets/channel_catalog.json";
@@ -468,8 +468,8 @@ public final class GameChannelCatalog {
     }
 
     /**
-     * 检测应用更新：优先查询本仓库 GitHub 最新 Release，失败则退回渠道目录版本。
-     * 更新说明优先取 Release body（本仓库发布时写入完整更新记录），为空时再退回目录内置 changelog。
+     * 检查应用更新：查本仓库 GitHub 最新 Release，失败再退回渠道目录版本。
+     * 更新说明优先取 Release body，为空时用目录内置的 changelog。
      */
     public static AppUpdateCheck checkAppUpdateDetailed(Context context, CatalogMeta syncedCatalogMeta) {
         String currentAppVersion;
@@ -601,8 +601,8 @@ public final class GameChannelCatalog {
     }
 
     /**
-     * 按游戏返回 create_login 的自定义扫码参数（如阴阳师 g37 的 cv/app_channel）。
-     * 未配置时返回空 Map，调用方回退默认 cv=c3.15.0。
+     * 某款游戏 create_login 的自定义扫码参数（比如阴阳师 g37 的 cv / app_channel）。
+     * 没配置返回空 Map，调用方用默认 cv=c3.15.0。
      */
     public static Map<String, String> resolveQrCreateParams(Context context, String packageName, String detectedGameId) {
         Map<String, CatalogGameEntry> catalog = loadCatalog(context).games;

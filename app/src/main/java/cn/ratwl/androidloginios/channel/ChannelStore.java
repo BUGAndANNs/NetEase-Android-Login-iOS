@@ -16,16 +16,13 @@ import cn.ratwl.androidloginios.channel.ChannelModels.ChannelSubAccount;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
 
 /**
- * 渠道凭据/配置存储（上游 Kotlin ChannelStore.kt 的 Java 移植，并扩展多账号模式）。
- *
- * <p>同一个「游戏 × 渠道」可保存多个账号：
- * <ul>
- *   <li>{@code cred_list_<gameKey>_<channel>}：JSON 数组，元素为 {@code {"key": 账号标识, "cred": 凭据}}；</li>
- *   <li>{@code cred_active_<gameKey>_<channel>}：当前生效账号的 key；</li>
- *   <li>{@code cred_<gameKey>_<channel>}：当前生效账号的旧格式镜像，兼容旧数据与直接读取。</li>
- * </ul>
- * 账号标识按渠道取稳定字段（4399/B站 uid、华为/荣耀 userId、VIVO openId、OPPO ssoid、
- * 应用宝 openid、九游 accountId），所以同一账号的续期/小号切换只会更新原条目，新账号才会追加。</p>
+ * 渠道凭据 / 配置存储（移植自上游 ChannelStore.kt，多了多账号支持）。
+ * 同一个「游戏 × 渠道」可存多个账号：
+ * - cred_list_<gameKey>_<channel>：JSON 数组，元素 {"key": 账号标识, "cred": 凭据}
+ * - cred_active_<gameKey>_<channel>：当前生效账号的 key
+ * - cred_<gameKey>_<channel>：当前账号的旧格式镜像，兼容老数据
+ * 账号标识取各渠道的稳定字段（4399/B站 uid、华为/荣耀 userId、VIVO openId、OPPO ssoid、
+ * 应用宝 openid、九游 accountId），同账号续期或切小号只更新原条目，新账号才追加。
  */
 public final class ChannelStore {
 

@@ -2,9 +2,7 @@ package cn.ratwl.androidloginios.bridge;
 
 /**
  * 目标网易游戏的 MPay 规格。
- *
- * <p>{@link #gameId} 为 MPay/UniSDK 的游戏代号（如 ma75）。为 null 时由桥接页从
- * gameContextInfo 里自动读取并回填。</p>
+ * gameId 是 MPay / UniSDK 的游戏代号（如 ma75）；为 null 时由桥接页从 gameContextInfo 自动读出来回填。
  */
 public final class GameSpec {
     public final String packageName;

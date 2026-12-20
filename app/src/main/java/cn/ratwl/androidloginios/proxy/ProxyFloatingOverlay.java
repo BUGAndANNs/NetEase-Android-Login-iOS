@@ -38,14 +38,11 @@ import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 import cn.ratwl.androidloginios.ui.UiKit;
 
 /**
- * 代理运行期间的悬浮胶囊（上游 v2.0.5 ProxyFloatingOverlay.kt 的 Java 移植）。
- *
- * <p>以 SYSTEM_ALERT_WINDOW 显示在屏幕边缘：折叠态显示当前模式；点击展开后可快捷切换
- * 安卓 / iOS 官服、已登录渠道服、当前渠道的生效账号，打开主界面或停止代理。同时让代理
- * 进程保持前台可见状态，降低切回游戏时被国产 ROM 后台冻结的概率。</p>
- *
- * <p>渠道多账号选择与上游 UI 对齐：点击已登录渠道时切换渠道并展开该渠道的账号列表；
- * 面板内常驻「账号：昵称 N ▾」触发条，点击可展开/收起账号列表，当前账号带 ✓ 高亮。</p>
+ * 代理运行时的悬浮胶囊（移植自上游 v2.0.5 的 ProxyFloatingOverlay.kt）。
+ * 用 SYSTEM_ALERT_WINDOW 挂在屏幕边缘：折叠时显示当前模式，展开后可切安卓/iOS 官服、
+ * 已登录渠道服和该渠道的生效账号，也能打开主界面或停止代理。
+ * 顺带让代理进程保持前台可见，减少切回游戏后被国产 ROM 冻结的概率。
+ * 多账号交互跟上游一致：点已登录渠道先切过去并展开账号列表，触发条常驻，当前账号打勾高亮。
  */
 public final class ProxyFloatingOverlay {
 
@@ -418,8 +415,8 @@ public final class ProxyFloatingOverlay {
     }
 
     /**
-     * 点击已登录渠道：单账号直接切换并收起；多账号先切到该渠道，再展开内联账号列表，
-     * 选完账号后收起（对齐上游 ChannelDetailBar 的账号区样式）。
+     * 点已登录渠道：单账号直接切换并收起；多账号先切到该渠道，再展开内联账号列表，
+     * 选完自动收起。
      */
     private void onChannelChosen(final ChannelType channel) {
         ChannelAccountSummary summary = ChannelStore.summarizeAccount(context, currentGameKey, channel);
@@ -441,8 +438,8 @@ public final class ProxyFloatingOverlay {
     }
 
     /**
-     * 内联账号选择区：当前模式是已登录渠道且账号数 > 1 时显示「账号：昵称 N ▾」触发条，
-     * 展开后列出该渠道的全部账号；当前账号带 ✓ 并按品牌蓝高亮，点击其它账号即切换并收起。
+     * 内联账号选择区：当前模式是已登录渠道且账号数大于 1 时，显示「账号：昵称 N ▾」触发条；
+     * 展开后列出该渠道所有账号，当前账号打勾并按品牌蓝高亮，点其它账号即切换并收起。
      */
     private void rebuildAccountSelectorInternal() {
         if (accountSection == null || accountHeaderLabel == null || accountChevron == null

@@ -4,12 +4,9 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 
 /**
- * MuMu 设备标识：拦截 {@code SystemProperties.get(String, String)} 对 {@code ro.build.id}
- * 的读取，返回 {@code V417IR}。
- *
- * <p><b>v5.32 完全对齐 netease-mumu 的 SystemHook：</b>只 hook 两参数重载，
- * 不再 hook 单参数 {@code get(String)}，<b>也不再反射改写 {@code Build.ID} 静态字段</b>
- * ——后者在 KernelSU + 老 LSPosed + 加固游戏上属于高危点，是启动闪退的可能来源之一。</p>
+ * 伪装 MuMu 设备标识：SystemProperties.get("ro.build.id", def) 返回 V417IR。
+ * 只 hook 两参数重载；单参数 get 和 Build.ID 静态字段都不动——
+ * 反射改静态字段在 KernelSU + 老 LSPosed + 加固包上容易导致启动闪退。
  */
 public final class SystemHook {
 

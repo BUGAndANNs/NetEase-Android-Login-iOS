@@ -3,9 +3,8 @@ package cn.ratwl.androidloginios.bridge;
 import java.util.Locale;
 
 /**
- * 在目标游戏的 GMWebviewActivity 内部执行的桥接页。
- * <p>移植自 netease-ios 的 BridgePage：页面只做三件事——读取当前登录账号、
- * 请求写入 iOS 准备种子、把 SDK 结果回传给本地回环服务。</p>
+ * 跑在游戏 GMWebviewActivity 里的桥接页（移植自 netease-ios 的 BridgePage）。
+ * 页面只做三件事：读当前登录账号、请求写 iOS 种子、把 SDK 执行结果回传给本地服务。
  */
 final class BridgePage {
 

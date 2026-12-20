@@ -33,14 +33,15 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 单文件运行日志 + 独立崩溃日志，优先写入用户可直接打开的公共下载目录。
+ * 运行日志 + 崩溃日志。
  *
- * <p>运行日志：{@code Download/网易iOS登录/网易iOS登录.log}（Android 10+ 经 MediaStore 写入，
- * 无需存储权限；Android 8/9 在已授予存储权限时直接写入公共下载目录，否则回退应用专属外部目录 / 内部 files）。
- * 每个应用进程启动时覆盖写入，运行期经后台线程异步追加。</p>
+ * 运行日志固定一个文件：Download/网易iOS登录/网易iOS登录.log。
+ * Android 10+ 走 MediaStore，不要存储权限；8/9 授权后直接写公共下载目录，
+ * 没授权或写失败就退回应用专属外部目录 / 内部 files。
+ * 每次进程启动覆盖写入，之后由后台线程异步追加。
  *
- * <p>崩溃日志：未捕获异常时先刷新运行日志，再把完整堆栈与崩溃前最近的运行日志写入同目录的
- * {@code 崩溃日志_yyyy_MM_dd_HH_mm_ss.log}（不随重启覆盖、不受清空日志影响）。</p>
+ * 未捕获异常时先刷掉运行日志队列，再把堆栈和崩溃前最后一段运行日志写到同目录的
+ * 崩溃日志_yyyy_MM_dd_HH_mm_ss.log。崩溃日志不会被下次启动覆盖，也不受「清空日志」影响。
  */
 public final class FileLog {
 

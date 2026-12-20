@@ -55,10 +55,8 @@ import cn.ratwl.androidloginios.proxy.MpayProxyService;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 
 /**
- * 主界面：iOS 登录桥（默认）+ 模块与版本面板。
- *
- * <p>用纯平台 View 复刻原 Compose 界面，去掉 AppCompat / Material3 依赖，
- * 模块体积因此从 4.7MB 降到数百 KB。</p>
+ * 主界面：iOS 登录、渠道服 / 代理、模块 / 版本三个 Tab。
+ * 纯平台 View 写界面，不依赖 AppCompat / Material，装进游戏进程也不会有库撞名问题。
  */
 public class MainActivity extends Activity {
 
@@ -799,9 +797,8 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 适配范围卡片。
-     * <p>第一块是<b>运行环境</b>：真机/模拟器、有没有面具、由此决定的运行模式。
-     * 面具直连时模块按网易游戏包名全量放行；框架（Dual Space 等）下只认下面列出的这几款。</p>
+     * 适配范围卡片。第一行显示运行环境：真机/模拟器、有没有面具、对应的运行模式。
+     * 面具直连时按网易包名全量放行；框架模式只认下面列出来的游戏。
      */
     private void renderScopeCard() {
         if (scopeBox == null) {

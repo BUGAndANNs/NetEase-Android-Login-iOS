@@ -7,18 +7,11 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * MuMu 渠道：hook {@code Class.getDeclaredMethod} / {@code Class.getMethod} 的查找阶段，
- * 当 SDK 反射查找渠道方法时，直接把结果换成模块自己的代理方法。
- *
- * <p><b>v5.32 完全对齐 netease-mumu 的 ChannelHook：</b>
- * 匹配 {@code ApkChanneling.getChannel(File)} 与 {@code Sdk*.getCustomCpsChannel(Object[])}，
- * 返回模块内静态方法；游戏只需 invoke 一个普通 Java 静态方法，不做就地 patch、
- * 不产生跨 ClassLoader 对象、不过滤包名前缀、不起轮询线程。</p>
- *
- * <p>渠道按包名分流，与 netease-mumu 一致：
- * 光遇 / 猫和老鼠 / 其他 → {@code netease.mumu2_free_dev}；
- * 第五人格 / 明日之后 → {@code netease.wyzymnqsd_cps_dev}；
- * 阴阳师 → {@code netease.mumumnqmacos_cps_dev}。</p>
+ * 伪装 MuMu 渠道：hook Class.getDeclaredMethod / getMethod，SDK 反射找渠道方法时
+ * 直接把返回值换成模块里的静态代理方法（就是普通 Java 方法，不做就地 patch，
+ * 不产生跨 ClassLoader 对象，不过滤包名前缀）。
+ * 渠道按包名分流：光遇/猫和老鼠/其他 → netease.mumu2_free_dev，
+ * 第五人格/明日之后 → netease.wyzymnqsd_cps_dev，阴阳师 → netease.mumumnqmacos_cps_dev。
  */
 public final class ChannelHook {
 

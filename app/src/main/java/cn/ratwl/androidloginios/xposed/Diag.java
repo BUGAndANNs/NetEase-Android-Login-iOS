@@ -9,14 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 内存诊断 + 日志出口。
- *
- * <p>从 v5.30 起<b>彻底不再写 wy_diag.txt</b>，也不再写任何诊断文件；所有结论只通过
- * {@link HookLogger} 输出到 LSPosed 日志页 / logcat。v5.31 起恢复一条简洁的「模块已生效」弹窗
- * （见 {@link #showActivationToast(Context, String, String)}），v5.38 起弹窗带上本次实际执行的方案名。</p>
- *
- * <p>保留 {@link #hit(String)} 命中计数和 {@link #runSelfTest} 自检，是为了在日志里一眼看出
- * 「Hook 挂没挂上 / 宿主有没有真的调用」；这些结果只存在内存，不落盘。</p>
+ * 内存计数 + 日志输出。不落盘，结论全部走 HookLogger。
+ * hit() 记录首次命中，runSelfTest() 主动调一次被 hook 的方法，结果只留在内存里。
  */
 public final class Diag {
 
@@ -28,14 +22,9 @@ public final class Diag {
     }
 
     /**
-     * 模块生效提示（v5.31 起恢复，v5.38 起带真实模式）。
-     *
-     * <p>显示「模块已生效 + 作者信息 + 本次实际执行的方案」。模式来自入口的分流结果，
-     * 不是开关的期望值——容器里读不到开关时，会如实显示「南一框架方案」，
-     * 让用户一眼看出开关有没有生效。进程内只弹一次，异常全部吞掉，绝不给宿主。</p>
-     *
-     * @param mode      本次实际执行的方案名（上游方案 / 南一框架方案 / 未生效）
-     * @param prefRead  开关读取状态，读不到时如实标注在弹窗里便于排查
+     * 弹一次「模块已生效」，显示作者和本次实际走的方案。
+     * 模式取入口分流的结果而不是开关期望值，容器里读不到开关时能直接看出来。
+     * 每进程只弹一次，异常全吞。
      */
     public static void showActivationToast(Context context, String mode, String prefRead) {
         if (context == null || !ACTIVATION_TOASTED.compareAndSet(false, true)) {
@@ -90,10 +79,7 @@ public final class Diag {
                 + "（stage=handleLoadPackage）");
     }
 
-    /**
-     * 兼容旧调用：v5.30 起不再弹兜底 Toast。
-     * <p>注入是否成功以 LSPosed 日志为准。</p>
-     */
+    /** 旧调用，现在不弹兜底 Toast；注入有没有成功看 LSPosed 日志。 */
     public static void loadToast(String processName) {
         // 日志模式：刻意留空，避免 system Context Toast 在 KSU / 新安卓上成为崩溃面。
     }

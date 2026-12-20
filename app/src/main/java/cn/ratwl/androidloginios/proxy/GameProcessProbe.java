@@ -9,13 +9,11 @@ import java.io.FileInputStream;
 import java.util.List;
 
 /**
- * 探测目标游戏进程是否仍在运行（用于回到工具界面时清理过期的「代理运行中」状态）。
+ * 探测目标游戏进程是否还在（回到工具页时用来清掉过期的「代理运行中」状态）。
  *
- * Android 对普通应用限制读取其它应用的进程列表：
- * - ActivityManager.getRunningAppProcesses() 在多数系统上只返回本应用自己的进程；
- * - /proc 在 Android 7+ 以 hidepid=2 挂载，也看不到其它 uid 的进程。
- * 因此只有在能确认「拿到的是完整列表（看到了其它 uid 的进程）」时才给出 RUNNING / NOT_RUNNING，
- * 否则返回 UNKNOWN，避免误停正在运行的游戏会话。
+ * 普通应用读不到别的 app 进程：getRunningAppProcesses() 在多数系统上只返回自己，
+ * /proc 从 Android 7+ 起是 hidepid=2。只有确认拿到了其它 uid 的进程列表，
+ * 才给出 RUNNING / NOT_RUNNING，否则返回 UNKNOWN，避免误停正在跑的游戏。
  */
 public final class GameProcessProbe {
 

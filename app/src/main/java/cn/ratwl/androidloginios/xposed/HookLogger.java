@@ -7,10 +7,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * 模块侧的日志与「可见性」处理。
- * <p>
- * 面具 / LSPosed 里看 XposedBridge 日志；虚拟空间（元萝卜等）里日志很难拿到，
- * 所以注入结果同时用 Toast 喊一次——这是判断模块是否真的进了进程的唯一可靠信号。
+ * 模块侧日志，同时走 XposedBridge.log 和 android.util.Log（adb logcat -s WYLoginIOS）。
+ * 虚拟空间里 Xposed 日志经常看不到，logcat 基本还在。
  */
 public final class HookLogger {
 
@@ -42,11 +40,8 @@ public final class HookLogger {
     }
 
     /**
-     * 两条出口同时打：{@code XposedBridge.log}（面具 / LSPosed 日志页）和 {@code android.util.Log}
-     * （{@code adb logcat -s WYLoginIOS}）。
-     * <p>
-     * 容器里 XposedBridge 的那条经常被吞掉、日志页也翻不到，但 logcat 是系统级的，只要能连 adb 就一定看得见。
-     * 这是文件写不出去时的最后一条取证通道。
+     * 两边都写：XposedBridge（LSPosed 日志页）和 android.util.Log（logcat -s WYLoginIOS）。
+     * 容器里 XposedBridge 那条经常被吞，logcat 能连 adb 就看得到，文件写不了时靠它取证。
      */
     public static void log(String message) {
         raw(TAG + ": " + message);
@@ -75,8 +70,7 @@ public final class HookLogger {
     }
 
     /**
-     * 作者信息在每次进程启动的前 5 条日志里随机挑一条插入，只出一次。
-     * 这样既能保证用户看得到，又不会每条日志都刷同一行。
+     * 每次进程启动在前 5 条日志里随机挑一条带作者信息，只出一次。
      */
     private static void maybeCredit() {
         if (CREDIT_SHOWN.get()) {

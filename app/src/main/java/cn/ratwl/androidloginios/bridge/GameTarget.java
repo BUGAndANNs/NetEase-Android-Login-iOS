@@ -74,13 +74,11 @@ public final class GameTarget {
     }
 
     /**
-     * 探测目标游戏真正可用的网页桥活动。
+     * 探测游戏实际能用的网页桥 Activity。
+     * UniSDK 各大版本类名不统一（gmbridge5 / gmbridge4 / 老包名都有），只认 gmbridge5 会让老架构游戏拉起直接失败。
+     * 先看首选类名是不是真的存在且导出，不成立再枚举该包所有导出 Activity，取匹配度最高的。
      *
-     * <p>UniSDK 的桥活动在不同大版本里类名并不统一（gmbridge5 / gmbridge4 / 老包名各有差异），
-     * 只认 {@code gmbridge5} 会让老架构游戏在拉起阶段直接失败。这里先验证首选类名是否真的
-     * 存在且已导出，不成立再枚举该包所有导出活动，挑最匹配的一个。</p>
-     *
-     * @return 可用的活动类名；一个都没找到时返回 {@code null}，调用方保留原值。
+     * @return 可用的 Activity 类名；都没有时返回 null，调用方保留原值
      */
     public static String resolveGmActivity(Context context, String packageName, String preferred) {
         PackageManager pm = context.getPackageManager();
@@ -129,8 +127,8 @@ public final class GameTarget {
     }
 
     /**
-     * 首选类名是否存在。只判断「有没有」，不判断导出状态：光·遇等已验证游戏走这条分支时
-     * 行为必须与之前完全一致，不能因为导出声明的差异被换成别的活动。
+     * 首选类名是否存在。只看有没有，不看是否导出——光遇这类已验证游戏必须保持原行为，
+     * 不能因为导出声明差异被换成别的 Activity。
      */
     private static boolean activityExists(PackageManager pm, String packageName, String activity) {
         if (activity == null || activity.isEmpty()) {
@@ -195,8 +193,8 @@ public final class GameTarget {
     }
 
     /**
-     * 列出本机所有带启动图标的应用，用户自行安装的排在前面，其余按名称排序。
-     * 图标按需加载，避免一次性解码全部图片。
+     * 本机所有带启动图标的应用，用户自己装的排前面，其余按名称排。
+     * 图标按需加载，免得一次把全部图片解出来。
      */
     public static List<InstalledApp> listLauncherApps(Context context) {
         PackageManager pm = context.getPackageManager();

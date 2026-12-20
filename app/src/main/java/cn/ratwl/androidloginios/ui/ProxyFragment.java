@@ -78,10 +78,9 @@ import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 
 /**
- * 本地代理 / 渠道服登录界面（纯平台 View，对齐上游 ProxyPage 的 functional parity）。
- *
- * <p>三条路径共用一套代理目标：安卓官服 / iOS 官服 / 第三方渠道服。渠道登录支持
- * 内置网页（WEBVIEW）、扫码（QR_TEXT / QR_WEB / QR_IMAGE）与短信提示（SMS）。</p>
+ * 渠道服 / 本地代理面板，纯平台 View，功能对齐上游 ProxyPage。
+ * 三种目标：安卓官服、iOS 官服、第三方渠道服。
+ * 渠道登录支持内置网页、扫码（QR_TEXT / QR_WEB / QR_IMAGE）和短信验证码。
  */
 public class ProxyFragment extends android.app.Fragment {
 
@@ -266,9 +265,9 @@ public class ProxyFragment extends android.app.Fragment {
     }
 
     /**
-     * 回到本工具时核对目标游戏是否仍在运行：确认已退出则自动停止本地代理并复位为未启动，
-     * 避免划掉游戏后界面仍停留在「冷启并进入游戏 / 停止」的运行态。
-     * 无法判断（系统限制进程列表访问）时保持原状，不做误停。
+     * 回到本工具时检查目标游戏是否还在跑，确认退出就停掉本地代理并复位成未启动，
+     * 免得划掉游戏后界面还停在「冷启并进入游戏 / 停止」。
+     * 拿不到进程列表时保持原状，不误停。
      */
     private void reconcileProxyWithRunningGame() {
         if (p == null || getActivity() == null) {

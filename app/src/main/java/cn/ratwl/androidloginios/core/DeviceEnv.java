@@ -8,29 +8,14 @@ import java.io.File;
 import java.util.Locale;
 
 /**
- * 设备环境探测：真机 / 模拟器、有没有面具（root）。
+ * 设备环境探测：真机/模拟器、有没有面具。
+ * 只用来决定模块走哪套门禁：有面具按网易包名全量放行，没面具只认已经验证过的四款。
  *
- * <p>用途只有一个：决定模块<b>走哪一套门禁</b>。</p>
- * <ul>
- *   <li><b>面具直连</b>（有面具 / root，<b>真机与模拟器都算</b>）：模块被 LSPosed 直接注入
- *       游戏进程，此时按 {@code com.netease.*} 放行，所有网易游戏都能用，与
- *       {@code Naptila/netease-mumu} 的做法一致；</li>
- *   <li><b>框架限定</b>（没有面具，含所有免 ROOT 容器）：只认已验证的四款游戏。</li>
- * </ul>
+ * mode() 会在注入进程里被调用，所以只看文件和 Build 字段，不 exec、不碰 Context；
+ * 界面侧用 mode(Context)，多查一遍面具管理器包名。
  *
- * <p><b>为什么不排除模拟器：</b>早先这里多写过一条 {@code !isEmulator()}，理由是「在 MuMu 里
- * 冒充 MuMu 没意义」。但这个理由只在 MuMu 本体上成立——雷电、BlueStacks、AOSP 这些模拟器跑的
- * 仍是安卓版游戏、上报的仍是安卓渠道，冒充 MuMu 一样能放出三端选择；给模拟器装 Magisk +
- * LSPosed 也本来就是常见玩法。所以判据只留一条：<b>有没有面具</b>。模拟器信息仍会被
- * {@link #describe} 显示出来，但只作提示、不参与分流。</p>
- *
- * <p><b>为什么要分两套口径：</b>{@link #mode()} 会被注入进游戏进程的 hook 层调用，所以它
- * 只看文件系统与 {@code Build} 字段——绝不 {@code exec}、绝不碰 {@code Context}、绝不弹授权框。
- * 界面那边用 {@link #mode(Context)}，额外再看一眼面具管理器包名（有
- * {@code QUERY_ALL_PACKAGES} 权限，能查到）。</p>
- *
- * <p><b>误判的代价是可控的：</b>面具判定只会「漏判」不会「误伤」——容器宿主进程在
- * {@code XposedEntry} 里优先按容器前缀走严格门禁，不参与这里的放行。</p>
+ * 模拟器不参与分流。早先写过 !isEmulator() 排除，后来去掉了：雷电、BlueStacks 这些模拟器
+ * 跑的仍是安卓版游戏，上报的还是安卓渠道，冒充 MuMu 一样能出三端。模拟器只用于界面提示。
  */
 public final class DeviceEnv {
 
@@ -173,13 +158,9 @@ public final class DeviceEnv {
     }
 
     /**
-     * CPU 架构是不是 x86。
-     *
-     * <p><b>这是判模拟器最硬的一条：</b>现在的 PC 模拟器（MuMu 12、雷电、BlueStacks）默认都会伪装
-     * 机型——把 {@code ro.product.model/brand/manufacturer} 改成红米、把 {@code ro.build.id}
-     * 直接写成 {@code V417IR}，所以靠 {@code Build} 字段判断会一律漏判。但 ABI 很难伪装：
-     * 宿主 CPU 是 x86_64，同时又要能跑 arm 的 so，于是上报
-     * {@code ["x86_64","arm64-v8a","x86",...]} 这种混合表——真机不会出现 x86。</p>
+     * CPU 架构是不是 x86，判模拟器最可靠的一条。
+     * PC 模拟器会伪装 Build.MODEL/BRAND/FINGERPRINT，连 ro.build.id 都能改成 V417IR；
+     * 但宿主是 x86_64、又要跑 arm 的 so，SUPPORTED_ABIS 会混着 x86，真机不会出现。
      */
     private static boolean x86Abi() {
         try {
@@ -251,7 +232,7 @@ public final class DeviceEnv {
         return sb.toString();
     }
 
-    /** 为什么落到这个模式，一句话说明（界面显示用）。 */
+    /** 为什么落到这个模式，给界面显示用。 */
     public static String explain(Context context) {
         boolean rooted = isRooted() || hasManagerApp(context);
         if (rooted) {

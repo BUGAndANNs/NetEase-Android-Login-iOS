@@ -180,8 +180,8 @@ public final class ChannelModels {
         }
 
         /**
-         * 上游 v2.1.0 起渠道目录字段统一为 snake_case；这里归一回本项目内部的驼峰字段名，
-         * 使 Provider / isConfigured 无需改动。旧驼峰配置（内置目录、用户自定义）同样兼容。
+         * 上游 v2.1.0 起渠道目录字段全改成 snake_case，这里映射回项目内部的驼峰名，
+         * Provider 和 isConfigured() 都不用动。老的驼峰配置（内置目录、用户自定义）照样认。
          */
         private static final Map<String, String> SNAKE_TO_CAMEL = new LinkedHashMap<>();
         static {

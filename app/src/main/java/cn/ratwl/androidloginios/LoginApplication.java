@@ -12,7 +12,7 @@ import cn.ratwl.androidloginios.core.FileLog;
 import cn.ratwl.androidloginios.proxy.ProxyLog;
 
 /**
- * 应用进程入口：初始化单文件日志（每次启动覆盖写入）并安装崩溃自动保存。
+ * 应用进程入口：初始化日志（每次启动覆盖写）并装上未捕获异常处理。
  */
 public class LoginApplication extends Application {
 

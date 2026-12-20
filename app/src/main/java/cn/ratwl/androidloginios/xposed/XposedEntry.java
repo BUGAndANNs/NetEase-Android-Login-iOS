@@ -12,21 +12,14 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
- * 模块入口（assets/xposed_init 指向这里）。
+ * 模块入口，assets/xposed_init 指向这里。
  *
- * <p><b>v5.34 起提供两套注入逻辑，由模块 App 的「上游方案」开关切换（默认关）：</b></p>
- * <ul>
- *   <li>关（默认）→ {@link FrameworkCompatHook}：照搬旧源码对光遇 / 第五人格的极简 Hook，
- *       去掉版本验证、全版本适用（v9.1 起猫和老鼠固定 iOS 也走这条链路）。</li>
- *   <li>开 → {@link SystemHook} + {@link ChannelHook} + {@link JsonHook}：
- *       与 Naptila/netease-mumu 完全一致的三 Hook。</li>
- * </ul>
+ * 两套注入逻辑由模块 App 里的「上游方案(理论全适配)」开关切换，默认关：
+ * - 关：{@link FrameworkCompatHook}，光遇三端字段 + 固定平台游戏的 getPlatform 改写（第五人格 pc，猫和老鼠/明日之后 ios）。
+ * - 开：{@link SystemHook} + {@link ChannelHook} + {@link JsonHook}，与 Naptila/netease-mumu 一致的三 Hook。
  *
- * <p>两条链路都在 {@code handleLoadPackage} 里直接挂，没有 PlatformHook.install、
- * ClassWatcher、AppLifecycle、CrashGuard、Diag 落盘轮询、iOS 登录桥、容器门禁。</p>
- *
- * <p>保留的只有可见性层：{@link HookLogger} 日志和一次「模块已生效」弹窗（含作者信息）。
- * 弹窗只挂 {@link Activity#onCreate(Bundle)} 一处，全 try/catch，不接触游戏 SDK。</p>
+ * 开关在 handleLoadPackage 里直接挂，不走 PlatformHook / ClassWatcher 那一套。
+ * 另外只挂一个 Activity.onCreate 弹「模块已生效」提示，全 try/catch，不碰游戏 SDK。
  */
 public class XposedEntry implements IXposedHookLoadPackage {
 
@@ -45,7 +38,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
                 + " pkg=" + lpparam.packageName
                 + " proc=" + lpparam.processName);
 
-        // 记录本次实际执行的方案（不是开关期望值），供弹窗如实展示。
+        // 记录实际执行的方案，弹窗按这个显示（不是开关的期望值）。
         final String[] modeHolder = new String[]{"未生效"};
         final String[] prefHolder = new String[]{"未读取"};
         try {

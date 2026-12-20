@@ -10,10 +10,9 @@ import java.util.Locale;
 import cn.ratwl.androidloginios.core.FileLog;
 
 /**
- * 统一运行日志（上游 Kotlin ProxyLog.kt 的 Java 移植，去掉 StateFlow）。
- *
- * <p>每一行同时进入：界面日志面板的环形缓冲（{@value #MAX_LINES} 行）与单文件日志
- * {@link FileLog}（异步落盘，每次进程启动覆盖写入），并转发到 logcat（tag: NetEaseLogin）。</p>
+ * 统一运行日志（移植自上游 ProxyLog.kt，去掉了 StateFlow）。
+ * 每行同时进界面面板的环形缓冲（{@value #MAX_LINES} 行）和 FileLog 单文件日志，
+ * 另外转发一份到 logcat（tag: NetEaseLogin）。
  */
 public final class ProxyLog {
 

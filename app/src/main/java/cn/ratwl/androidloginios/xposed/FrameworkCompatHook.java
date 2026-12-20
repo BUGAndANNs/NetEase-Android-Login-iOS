@@ -16,32 +16,16 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
- * 框架兼容模式（v5.33 起，默认开启）。
+ * 框架兼容链路，开关关着时走这里，全版本适用。
  *
- * <p>照搬旧版 {@code XposedHook} 对光遇 / 第五人格的极简 Hook，
- * <b>去掉版本验证、全版本适用</b>：</p>
- * <ul>
- *   <li>光遇（{@code com.netease.sky}）：hook {@code optBoolean("select_platform")} → true、
- *       {@code optJSONArray("select_platforms")} → [1,2,8]、两参数
- *       {@code SystemProperties.get("ro.build.id", …)} → V417IR；
- *       <b>不 hook {@code getPlatform}</b>，让 SDK 自己弹三端选择。</li>
- *   <li>第五人格（{@code com.netease.dwrg}）：{@code Application.attach} /
- *       {@code Activity.onCreate} 里 hook {@code SdkNetease.getPlatform()} → "pc"；
- *       <b>不装三端字段 Hook</b>，避免切账号弹三端。</li>
- *   <li>猫和老鼠（{@code com.netease.tom}，v9.1 新增）：同样挂
- *       {@code Application.attach} / {@code Activity.onCreate}，hook
- *       {@code SdkNetease.getPlatform()} → "ios"；<b>不装三端字段 Hook</b>，固定以 iOS 端进入。</li>
- *   <li>明日之后（{@code com.netease.mrzh} 官方包，v9.2 新增）：与猫和老鼠相同的固定 iOS
- *       （{@code getPlatform() → "ios"}）；只认官方包，不匹配 .vivo/.huawei 等渠道包。</li>
- * </ul>
+ * - com.netease.sky：select_platform → true、select_platforms → [1,2,8]，改 ro.build.id；不动 getPlatform，让 SDK 自己弹三端。
+ * - com.netease.dwrg：getPlatform() → "pc"，不装三端字段，免得切号弹选择框。
+ * - com.netease.tom：getPlatform() → "ios"，同上。
+ * - com.netease.mrzh：只认官方包，getPlatform() → "ios"，同上。
  *
- * <p>v5.36 容器兼容：Dual Space / 元萝卜里 guest 进程的包名 / 进程名常带容器前缀或进程后缀，
- * 精确匹配会漏掉。现在 pkg / proc 任一带游戏包名即认，并在 {@code Activity.onCreate} 里
- * 用真实 ClassLoader 补挂一次，避免容器的 handleLoadPackage loader 是空壳。</p>
- *
- * <p>刻意<b>不装 {@link ChannelHook}</b> 的 {@code Class.getDeclaredMethod/getMethod} 反射代理，
- * 也不装 {@link JsonHook}（第五人格 / 猫和老鼠）——旧源码在 KSU + 老 LSPosed 真机上能稳定启动，
- * 关键就是没有这些额外 Hook。</p>
+ * 容器里 guest 的包名/进程名常带容器前缀或进程后缀，pkg/proc 任一命中即算；
+ * 容器内 handleLoadPackage 拿到的 loader 有时是空壳，所以 Activity.onCreate 再用真实 ClassLoader 补挂一次。
+ * 渠道反射代理（ChannelHook）和 JsonHook 在这里刻意不装——KSU + 老 LSPosed 上能稳启，靠的就是少挂东西。
  */
 public final class FrameworkCompatHook {
 
@@ -92,8 +76,7 @@ public final class FrameworkCompatHook {
     }
 
     /**
-     * 仅匹配官方包：精确包名、进程后缀(:)、容器前缀（dual.com.netease.mrzh）。
-     * 不匹配 {@code com.netease.mrzh.vivo} 等独立渠道包。
+     * 只认官方包：精确包名、进程后缀(:)、容器前缀/后缀。不匹配 com.netease.mrzh.vivo 这类渠道包。
      */
     private static boolean matchesOfficial(String value, String game) {
         if (value == null || value.isEmpty()) {

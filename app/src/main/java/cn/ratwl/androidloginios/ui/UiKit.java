@@ -65,12 +65,10 @@ public final class UiKit {
     }
 
     /**
-     * 统一开启沉浸式全面屏并处理安全区：
-     * 内容绘制到状态栏/导航栏/挖孔后面，再按系统栏（含输入法）实际 Insets 给根布局留白。
-     *
-     * <p>API 30+ 使用 setDecorFitsSystemWindows(false) + WindowInsets.Type；
-     * API 26-29 使用 LAYOUT_FULLSCREEN / LAYOUT_HIDE_NAVIGATION + 旧版 systemWindowInset。
-     * 根布局原有 padding 由 basePad* 传入，最终 padding = 安全区 + base。</p>
+     * 沉浸式全面屏 + 安全区。内容画到状态栏/导航栏/挖孔后面，再按系统栏（含输入法）的实际 Insets
+     * 给根布局留 padding，最终 padding = 安全区 + basePad*。
+     * API 30+ 用 setDecorFitsSystemWindows(false) + WindowInsets.Type；
+     * API 26–29 用 LAYOUT_FULLSCREEN / LAYOUT_HIDE_NAVIGATION + 旧版 systemWindowInset。
      */
     public static void setupEdgeToEdge(final Activity activity, boolean dark, final View root,
                                        final int basePadH, final int basePadTop,

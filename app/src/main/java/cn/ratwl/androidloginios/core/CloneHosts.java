@@ -2,13 +2,9 @@ package cn.ratwl.androidloginios.core;
 
 /**
  * 多开 / 虚拟空间宿主白名单。
- *
- * <p>沙盒类框架（VirtualApp 系、Dual Space 之类）会把游戏跑在<b>自己的进程</b>里，
- * 此时模块拿到的进程包名是宿主（如 {@code com.xunijun.app.gp}）而不是
- * {@code com.netease.sky}，包名白名单会因此把整个沙盒挡在外面。</p>
- *
- * <p>这里只放「已知会把游戏装进自己进程」的宿主包名，命中后仍会再做一次
- * 「本进程是否真的加载了网易 UniSDK」的探测，不会污染宿主自身界面进程。</p>
+ * 沙盒把游戏跑在自己的进程里，模块拿到的包名是宿主（如 com.xunijun.app.gp）而不是游戏包名，
+ * 只认游戏包名会把整个沙盒挡掉。这里只放已知会把游戏装进自己进程的宿主，
+ * 命中后还会再探一次本进程有没有加载网易 UniSDK，避免污染宿主自己的界面进程。
  */
 public final class CloneHosts {
 

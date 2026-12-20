@@ -7,17 +7,13 @@ import java.io.File;
 import java.util.Map;
 
 /**
- * 模块开关的键名与写入入口。
+ * 模块开关的键名和写入入口。
+ * 同模块 App 一起打包，所以这里只能放常量和普通 SharedPreferences 访问，
+ * 不能引用 Xposed 框架的类，否则不装框架直接打开 App 会崩。宿主进程那边的读取在 HookConfig。
  *
- * <p><b>只放常量与普通 SharedPreferences 访问</b>：这个类会被模块自身的界面使用，
- * 因此绝不能引用只有 Xposed 框架才提供的类，否则不装框架直接打开模块会崩溃。
- * 宿主进程的读取逻辑在 {@link HookConfig}。</p>
- *
- * <p>Android 12+ 上不同 app 的 prefs 文件带不同 SELinux category（如 c69），
- * 单靠 File.setReadable() 游戏进程依然读不到。模块声明 xposedminversion=93 后，
- * LSPosed 会 hook ContextImpl.getPreferencesDir()/checkMode()：用
- * {@link Context#MODE_WORLD_READABLE} 拿到的 prefs 会被放进跨进程可读目录。
- * 因此这里<b>必须</b>用 MODE_WORLD_READABLE 打开配置；没有框架时再回退 MODE_PRIVATE。</p>
+ * Android 12+ 不同 app 的 prefs 文件带不同 SELinux category，光 setReadable 没用。
+ * 模块声明 xposedminversion=93 后，LSPosed 会把 MODE_WORLD_READABLE 打开的 prefs
+ * 放到跨进程可读目录，所以这里必须用 MODE_WORLD_READABLE，没有框架时再回退 MODE_PRIVATE。
  */
 public final class ModuleConfig {
     public static final String MODULE_PACKAGE = "cn.ratwl.androidloginios";
@@ -57,9 +53,8 @@ public final class ModuleConfig {
     }
 
     /**
-     * 写入开关并确保宿主进程可读。
-     *
-     * <p>用 commit() 同步落盘（apply() 是异步的，游戏秒开时可能读到旧值）。</p>
+     * 写开关并保证宿主进程能读到。用 commit() 同步落盘，apply() 是异步的，
+     * 游戏秒开时可能读到旧值。
      */
     public static void saveBoolean(Context context, String key, boolean value) {
         try {

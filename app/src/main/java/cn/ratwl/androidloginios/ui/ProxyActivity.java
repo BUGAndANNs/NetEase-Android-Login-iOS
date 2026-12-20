@@ -68,10 +68,8 @@ import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 
 /**
- * 本地代理 / 渠道服登录界面（纯平台 View，对齐上游 ProxyPage 的 functional parity）。
- *
- * <p>三条路径共用一套代理目标：安卓官服 / iOS 官服 / 第三方渠道服。渠道登录支持
- * 内置网页（WEBVIEW）、扫码（QR_TEXT / QR_WEB / QR_IMAGE）与短信提示（SMS）。</p>
+ * 独立的渠道服 / 代理界面（纯平台 View，功能对齐上游 ProxyPage）。
+ * 现在主界面内嵌的是 ProxyFragment，这个 Activity 保留为直接启动入口。
  */
 public class ProxyActivity extends Activity {
 

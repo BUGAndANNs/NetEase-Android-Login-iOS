@@ -6,16 +6,10 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 
 /**
- * 三端字段：与 netease-mumu 的「老 HOOK 方案」一致。
- *
- * <p>{@code JSONObject.optBoolean("select_platform", ...)} 固定返回 {@code true}；
- * {@code optJSONArray("select_platforms")} 固定返回 {@code [1, 2, 8]}
- * （1=Android、2=iOS、8=模拟器）。</p>
- *
- * <p><b>v5.32 精简：</b>只挂这两个方法，不再 hook {@code getBoolean} / 两参数
- * {@code optBoolean}、不再装 mpay 兜底、不再有按游戏的固定 PC 分流。
- * 第五人格切账号弹三端的问题，改由上游的渠道分流解决（dwrg 走
- * {@code netease.wyzymnqsd_cps_dev} 渠道）。</p>
+ * 三端字段，和 netease-mumu 的老 HOOK 方案一致：
+ * optBoolean("select_platform", ...) → true，
+ * optJSONArray("select_platforms") → [1, 2, 8]（1 Android / 2 iOS / 8 模拟器）。
+ * 只挂这两个方法；第五人格切号弹三端的问题改走渠道分流（dwrg → netease.wyzymnqsd_cps_dev）。
  */
 public final class JsonHook {
 

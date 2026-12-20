@@ -7,8 +7,8 @@ import android.graphics.RectF;
 import android.view.View;
 
 /**
- * 轻量开关：自绘胶囊 + 圆点，颜色完全跟随模块配色。
- * <p>不用平台 Switch 是为了避免各 ROM 默认配色（青色/系统强调色）破坏整体视觉。</p>
+ * 轻量开关：自绘胶囊 + 圆点，颜色跟着模块配色走。
+ * 不用系统 Switch，是怕各 ROM 的默认强调色（青色调之类）和界面不搭。
  */
 public final class ToggleView extends View {
 

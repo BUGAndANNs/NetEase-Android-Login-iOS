@@ -3,10 +3,8 @@ package cn.ratwl.androidloginios.core;
 import de.robv.android.xposed.XSharedPreferences;
 
 /**
- * 宿主（游戏）进程读取模块开关。
- *
- * <p>只有被注入的进程才会加载本类；读取失败时一律回落到「功能全开」，
- * 保持与旧版模块一致的默认行为。</p>
+ * 宿主进程读取模块开关。只有被注入的进程会加载这个类；
+ * 读失败时一律按「功能全开」处理，和旧版默认行为一致。
  */
 public final class HookConfig {
 

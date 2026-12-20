@@ -26,10 +26,9 @@ import cn.ratwl.androidloginios.R;
 import cn.ratwl.androidloginios.ui.UiKit;
 
 /**
- * 经典 iOS 登录准备期间的临时悬浮提示（上游 v2.0.4 ClassicPrepareOverlay.kt 的 Java 移植）。
- *
- * <p>仅在单次准备窗口内显示「准备 iOS 中…」与「取消」，准备完成 / 失败 / 用户取消后自动消失。
- * 与代理悬浮窗共用悬浮窗权限，但不会长期驻留。</p>
+ * 经典 iOS 准备期间的临时悬浮提示（移植自上游 v2.0.4 ClassicPrepareOverlay.kt）。
+ * 只在单次准备窗口里显示「准备 iOS 中…」和「取消」，完成、失败或取消后自动消失。
+ * 跟代理悬浮窗共用权限，但不会常驻。
  */
 public final class ClassicPrepareOverlay {
 

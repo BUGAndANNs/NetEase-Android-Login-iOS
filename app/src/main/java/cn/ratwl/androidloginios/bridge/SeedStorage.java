@@ -18,16 +18,12 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 准备文件的双通道写入与限定清理。
+ * 种子文件的两种写入通道，以及只清自己文件的清理逻辑。
  *
- * <p>通道一（默认）：{@code content://<包名>.widget_file_provider/widget_file_cache/<随机名>}，
- * 对应真实路径 {@code <dataDir>/cache/<随机名>}，适用于光·遇等开放缓存接口的游戏。</p>
- *
- * <p>通道二（SAF）：经系统目录授权写入 {@code Android/media/<包名>}，
- * 适用于阴阳师等不含 widget_file_provider 的游戏。</p>
- *
- * <p>清理范围严格限定在自身生成的 {@code ntes_mpay_<32位hex>.tmp} 文件，
- * 绝不扫描或删除游戏自身文件。</p>
+ * 默认通道走 content://<包名>.widget_file_provider/widget_file_cache/<随机名>，
+ * 实际落在 <dataDir>/cache/<随机名>，光遇这类开放缓存接口的游戏用这个。
+ * 没有 widget_file_provider 的（阴阳师等）走 SAF，授权后写 Android/media/<包名>。
+ * 清理只删自己生成的 ntes_mpay_<32位hex>.tmp，不扫描、不删游戏自己的文件。
  */
 public final class SeedStorage {
     private static final String AUTHORITY = "com.android.externalstorage.documents";

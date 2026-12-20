@@ -26,19 +26,15 @@ import cn.ratwl.androidloginios.proxy.ProxyLog;
 
 /**
  * 单次会话的本地回环 MPay iOS 登录桥。
+ * 拉起 GMWebviewActivity 打开本地页，页面读到当前账号（UID / game_id）后，
+ * 写一份 iOS 会话种子并调 loadMpaySession；用户回游戏点「切换账号」重登同一账号即落到 iOS 角色。
  *
- * <p>流程：拉起游戏的 GMWebviewActivity 加载本地页面 → 页面读取当前登录账号（UID / game_id）
- * → 写出不含真实登录凭据的 iOS 会话种子并调用 {@code loadMpaySession}
- * → 用户回游戏点「切换账号」重登同一账号即进入 iOS 角色。</p>
+ * token 默认空串（对齐上游 v1.3.1）：光遇、第五人格等的 LoginStore 判 != null，
+ * 空串到本地会被 TextUtils.isEmpty 拦掉，不会把假凭证发给服务端，避免 1311 (LOGOUT_DEVICE) 清库。
+ * 只有给某款游戏打开「非空占位凭证」时才写 "0"（如新版阴阳师 2.8.94+ 判非空），占位符同样不是真凭据。
  *
- * <p><b>token 策略（对齐上游 netease-ios v1.3.1）</b>：默认空串 {@code ""}——
- * 光·遇 / 第五人格等游戏的 LoginStore 判 {@code != null}，空串在本地被 {@code TextUtils.isEmpty}
- * 拦下、不会向服务端发假凭证，从而避免服务端 {@code 1311 (LOGOUT_DEVICE)} 清库；
- * 仅当用户为某款游戏显式打开「非空占位凭证」（如新版阴阳师 2.8.94+ 的 LoginStore 判非空）时，
- * 才写占位符 {@code "0"}。占位符同样不是真实凭据。</p>
- *
- * <p>全程不接触密码、验证码或真实 token；本地服务仅绑定 127.0.0.1，端口随机，
- * 路径带一次性 24 字节 nonce，并校验 Host / Origin，45 秒后自动销毁。</p>
+ * 不碰密码、验证码、真实 token。服务只绑 127.0.0.1，随机端口，路径带一次性 24 字节 nonce，
+ * 校验 Host / Origin，45 秒超时自毁。
  */
 public final class MpayBridgeSession implements AutoCloseable {
 

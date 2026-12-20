@@ -32,9 +32,7 @@ import cn.ratwl.androidloginios.channel.provider.UcChannelProvider;
 
 /**
  * 九游 / UC 短信验证码登录对话框（纯平台 View，对齐上游 UcSmsLoginDialog）。
- *
- * <p>区号 + 手机号、短信验证码 + 发验证码（60 秒倒计时）、登录九游账号、
- * 多账号选择，以及关闭按钮。</p>
+ * 区号 + 手机号、验证码（60 秒倒计时重发）、登录按钮，返回 214 时多一个子账号选择。
  */
 public final class UcSmsLoginDialog {
 
