@@ -1,6 +1,6 @@
 # 网易iOS登录 · NetEase Android Login iOS
 
-> 本项目移植并持续同步上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star**：<https://github.com/Naptila/netease-ios>
+> 本项目移植并持续同步上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star**；
 
 在 Android 上用同一个网易账号登录官服游戏里的 iOS 角色。一个 APK 里装了三块功能，互相独立，用哪个开哪个：
 
