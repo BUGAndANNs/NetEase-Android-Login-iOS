@@ -201,11 +201,13 @@ public final class HuaweiChannelProvider {
         PENDING.remove(gameKey);
     }
 
-    private static String ensureGameAccessToken(ChannelConfig config, JSONObject cred, JSONObject dev) throws Exception {
+    private static String ensureGameAccessToken(ChannelConfig config, JSONObject cred, JSONObject dev,
+                                                boolean needOpenId) throws Exception {
         long now = System.currentTimeMillis() / 1000L;
         String existing = cred.optString("accessToken");
         long expiredTime = cred.optLong("expiredTime", 0L);
-        if (!isBlank(existing) && expiredTime > now + 60L) return existing;
+        if (!isBlank(existing) && expiredTime > now + 60L
+                && (!needOpenId || !isBlank(cred.optString("openId")))) return existing;
         String st = cred.optString("serviceToken");
         if (st.length() < 20) return "";
         String pkg = config.get("packageName");
@@ -235,6 +237,8 @@ public final class HuaweiChannelProvider {
         if (isBlank(at) || data.has("error")) return "";
         long ttl = data.optLong("expire_in", data.optLong("expires_in", 3600L));
         cred.put("accessToken", at);
+        String openId = data.optString("open_id");
+        if (!isBlank(openId)) cred.put("openId", openId);
         cred.put("expiredTime", now + ttl);
         return at;
     }
@@ -245,9 +249,34 @@ public final class HuaweiChannelProvider {
         if (isBlank(cred.optString("serviceToken"))) return null;
         JSONObject dev = ensureDevice(context, gameKey);
 
+        if (config.getBoolean("openidAuth")) {
+            String at = ensureGameAccessToken(config, cred, dev, true);
+            ChannelStore.saveCredJson(context, gameKey, ChannelType.HUAWEI, cred);
+            String openId = cred.optString("openId");
+            if (isBlank(at) || isBlank(openId)) return null;
+            JSONObject sdkInfo = new JSONObject();
+            sdkInfo.put("openid", openId);
+            sdkInfo.put("accessToken", at);
+            sdkInfo.put("transtition_version", 2);
+            JSONObject extraObj = new JSONObject();
+            extraObj.put("playerLevel", "0");
+            extraObj.put("sdk_info", sdkInfo);
+            String extraData = extraObj.toString();
+            Map<String, String> extra = new LinkedHashMap<>();
+            extra.put("anonymous", "");
+            extra.put("get_access_token", "1");
+            extra.put("extra_data", extraData);
+            extra.put("timestamp", "");
+            extra.put("realname", "{\"realname_type\":0,\"duration\":0}");
+            return new ChannelSession(ChannelType.HUAWEI,
+                    ChannelType.HUAWEI.loginChannel, ChannelType.HUAWEI.loginChannel,
+                    config.sdkVersion, openId, at, dev.optString("device_uuid"),
+                    blankTo(cred.optString("nick"), openId), extra, "hw_openid_ok");
+        }
+
         JSONObject authData = null;
         for (int attempt = 0; attempt < 2; attempt++) {
-            String at = ensureGameAccessToken(config, cred, dev);
+            String at = ensureGameAccessToken(config, cred, dev, false);
             if (isBlank(at)) return null;
             String appId = config.get("appId");
             Map<String, String> bodyParams = new LinkedHashMap<>();
@@ -307,10 +336,24 @@ public final class HuaweiChannelProvider {
         } else {
             playerLevel = "1";
         }
+        boolean useExtraSdkInfo = config.getBoolean("extraSdkInfo");
+        String extraData;
+        if (useExtraSdkInfo) {
+            JSONObject sdkInfo = new JSONObject();
+            sdkInfo.put("transtition_version", 1);
+            sdkInfo.put("openId", authData.optString("openId"));
+            sdkInfo.put("accessToken", cred.optString("accessToken"));
+            JSONObject extraObj = new JSONObject();
+            extraObj.put("playerLevel", playerLevel);
+            extraObj.put("sdk_info", sdkInfo);
+            extraData = extraObj.toString();
+        } else {
+            extraData = playerLevel;
+        }
         Map<String, String> extra = new LinkedHashMap<>();
         extra.put("anonymous", "");
-        extra.put("get_access_token", "0");
-        extra.put("extra_data", playerLevel);
+        extra.put("get_access_token", useExtraSdkInfo ? "1" : "0");
+        extra.put("extra_data", extraData);
         extra.put("timestamp", authData.optString("ts"));
         extra.put("realname", "{\"realname_type\":0,\"duration\":0}");
         return new ChannelSession(ChannelType.HUAWEI,

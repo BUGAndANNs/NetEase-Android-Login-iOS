@@ -1,7 +1,7 @@
 {
   "version": "",
-  "config_version": 4,
-  "updated_at": "2026-12-19",
+  "config_version": 5,
+  "updated_at": "2026-12-21",
   "games": {
     "ba2": {
       "package": "com.netease.ms",
@@ -170,7 +170,8 @@
           "app_id": "10531189",
           "cp_id": "900086000000106632",
           "package_name": "com.netease.onmyoji.huawei",
-          "sdk_version": "6.1.0.301"
+          "sdk_version": "6.1.0.301",
+          "extra_sdk_info": true
         },
         "myapp": {
           "wx_app_id": "wx29b9e58996008b84",
@@ -925,7 +926,8 @@
           "app_id": "100190221",
           "cp_id": "900086000000106632",
           "package_name": "com.netease.pes.huawei",
-          "sdk_version": "6.13.0.300"
+          "sdk_version": "6.13.0.300",
+          "openid_auth": true
         },
         "nearme_vivo": {
           "package_name": "com.netease.pes.vivo",

@@ -86,6 +86,17 @@ public final class ChannelModels {
             try { return Integer.parseInt(v.trim()); } catch (Throwable t) { return def; }
         }
 
+        public boolean getBoolean(String key) { return getBoolean(key, false); }
+
+        public boolean getBoolean(String key, boolean def) {
+            String v = params.get(key);
+            if (v == null) return def;
+            String s = v.trim().toLowerCase();
+            if (s.equals("true") || s.equals("1")) return true;
+            if (s.equals("false") || s.equals("0")) return false;
+            return def;
+        }
+
         public boolean isConfigured() {
             switch (channel) {
                 case M4399: return !get("gameKey").isEmpty() && !get("bid").isEmpty();
@@ -198,6 +209,8 @@ public final class ChannelModels {
             SNAKE_TO_CAMEL.put("uc_game_id", "ucGameId");
             SNAKE_TO_CAMEL.put("version_code", "versionCode");
             SNAKE_TO_CAMEL.put("version_name", "versionName");
+            SNAKE_TO_CAMEL.put("openid_auth", "openidAuth");
+            SNAKE_TO_CAMEL.put("extra_sdk_info", "extraSdkInfo");
         }
 
         private static String normalizeChannelKey(String raw, ChannelType channel) {
