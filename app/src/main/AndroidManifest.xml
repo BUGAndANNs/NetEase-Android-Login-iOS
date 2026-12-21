@@ -25,6 +25,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- 解析目标游戏 ntes:// 深链处理 Activity（Android 11+ 包可见性） -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="ntes" />
+        </intent>
     </queries>
 
     <application

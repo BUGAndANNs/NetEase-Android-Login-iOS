@@ -29,18 +29,28 @@ public final class AppManifestInspector {
         public final String packageName;
         public final String detectedGameId;
         public final String deepLinkActivityName;
+        public final List<String> deepLinkActivityNames;
         public final List<String> detectedDeepLinkUris;
         public final Boolean usesCleartextTraffic;
 
         public GameProxyInspection(String packageName) {
-            this(packageName, null, null, new ArrayList<String>(), null);
+            this(packageName, null, null, new ArrayList<String>(), null, new ArrayList<String>());
         }
 
         public GameProxyInspection(String packageName, String detectedGameId, String deepLinkActivityName,
                                    List<String> detectedDeepLinkUris, Boolean usesCleartextTraffic) {
+            this(packageName, detectedGameId, deepLinkActivityName, detectedDeepLinkUris,
+                    usesCleartextTraffic, new ArrayList<String>());
+        }
+
+        public GameProxyInspection(String packageName, String detectedGameId, String deepLinkActivityName,
+                                   List<String> detectedDeepLinkUris, Boolean usesCleartextTraffic,
+                                   List<String> deepLinkActivityNames) {
             this.packageName = packageName;
             this.detectedGameId = detectedGameId;
             this.deepLinkActivityName = deepLinkActivityName;
+            this.deepLinkActivityNames = deepLinkActivityNames == null
+                    ? new ArrayList<String>() : deepLinkActivityNames;
             this.detectedDeepLinkUris = detectedDeepLinkUris;
             this.usesCleartextTraffic = usesCleartextTraffic;
         }
@@ -56,6 +66,7 @@ public final class AppManifestInspector {
 
     private static final class ManifestResult {
         String activity;
+        List<String> activities;
         List<String> uris;
         Boolean cleartext;
     }
@@ -70,12 +81,13 @@ public final class AppManifestInspector {
         ManifestResult result = parseManifest(pkgCtx, packageName);
         String detectedGameId = detectGameIdFromAssets(pkgCtx);
         return new GameProxyInspection(packageName, detectedGameId, result.activity,
-                result.uris, result.cleartext);
+                result.uris, result.cleartext, result.activities);
     }
 
     private static ManifestResult parseManifest(Context pkgCtx, String packageName) {
         ManifestResult out = new ManifestResult();
         out.uris = new ArrayList<>();
+        out.activities = new ArrayList<>();
         out.activity = null;
         out.cleartext = null;
         try {
@@ -105,6 +117,9 @@ public final class AppManifestInspector {
                                     || resolvedTarget.endsWith(".UniDeepLinkActivity");
                             if (isUni) {
                                 inTargetActivity = true;
+                                if (!resolved.isEmpty() && !out.activities.contains(resolved)) {
+                                    out.activities.add(resolved);
+                                }
                                 if (out.activity == null) out.activity = resolved;
                             }
                         } else if ("intent-filter".equals(name)) {

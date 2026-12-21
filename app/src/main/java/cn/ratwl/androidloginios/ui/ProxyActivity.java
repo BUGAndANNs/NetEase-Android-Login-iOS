@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import cn.ratwl.androidloginios.ModuleInfo;
 import cn.ratwl.androidloginios.bridge.BridgePrefs;
 import cn.ratwl.androidloginios.bridge.GameSpec;
 import cn.ratwl.androidloginios.bridge.GameTarget;
@@ -756,6 +757,7 @@ public class ProxyActivity extends Activity {
         final String pkg = current.packageName();
         final Context appCtx = getApplicationContext();
         inspecting = true;
+        ProxyLog.add("[检测] 开始检测「" + current.label() + "」(" + pkg + ")");
         showMessage("正在检测「" + current.label() + "」的深链与渠道…", StatusTone.NEUTRAL);
         renderGameCard();
         renderModes();
@@ -785,6 +787,26 @@ public class ProxyActivity extends Activity {
                         accounts.putAll(summaries);
                         inspecting = false;
                         renderAll();
+                        String uri = result != null ? result.primaryDeepLinkUri() : null;
+                        String pkgVersion = ModuleInfo.versionLabelForPackage(appCtx, pkg);
+                        boolean installed = pkgVersion != null && !"--".equals(pkgVersion);
+                        ProxyLog.add("[检测] 完成: " + current.label() + " (" + pkg + ")，本机安装="
+                                + (installed ? "是，游戏版本=" + pkgVersion : "否（未安装或当前用户不可见）"));
+                        ProxyLog.add("[检测]   游戏映射: 包内gameId=" + (detected == null ? "null" : detected)
+                                + "，gameKey=" + gameKey);
+                        ProxyLog.add("[检测]   支持渠道(" + channels.size() + "): " + channels);
+                        String activity = (result != null && result.deepLinkActivityName != null
+                                && !result.deepLinkActivityName.trim().isEmpty())
+                                ? result.deepLinkActivityName : "无";
+                        List<String> uris = result != null ? result.detectedDeepLinkUris : null;
+                        ProxyLog.add("[检测]   深链组件: " + activity + "；候选深链 "
+                                + (uris == null ? 0 : uris.size()) + " 条");
+                        if (uris != null && !uris.isEmpty()) {
+                            ProxyLog.add("[检测]   候选深链: " + android.text.TextUtils.join(" | ", uris));
+                        }
+                        ProxyLog.add("[检测]   判定: " + (uri != null && !uri.trim().isEmpty()
+                                ? "支持代理启动，首选深链=" + uri
+                                : "无可用深链，不支持代理启动（可改用经典模式）"));
                     }
                 });
             }
@@ -982,25 +1004,46 @@ public class ProxyActivity extends Activity {
         final Context appCtx = getApplicationContext();
         final GameProxyInspection snapshot = inspection;
         final ProxyTargetMode mode = proxyMode;
+        ProxyLog.add("[启动] ===== 启动代理并拉起游戏 =====");
+        ProxyLog.add("[启动] 目标: " + current.label() + " (" + target.packageName + ")，模式="
+                + mode.displayName() + "，首选深链=" + snapshot.primaryDeepLinkUri()
+                + "，候选深链=" + snapshot.detectedDeepLinkUris.size() + " 条");
         showMessage("正在启动本地代理…", StatusTone.NEUTRAL);
         new Thread(new Runnable() {
             @Override
             public void run() {
+                String step = "步骤1/2 启动本地代理";
                 try {
                     int port = MpayProxyService.ensureStarted(appCtx, target);
-                    DeepLinkLauncher.launchColdStart(appCtx, target.packageName,
-                            snapshot.deepLinkActivityName, snapshot.primaryDeepLinkUri(),
-                            port, mode);
+                    ProxyLog.add("[启动] 步骤1/2 启动本地代理: 成功，端口=" + port);
+                    step = "步骤2/2 拉起游戏";
+                    final DeepLinkLauncher.LaunchOutcome outcome = DeepLinkLauncher.launchColdStart(
+                            appCtx, target.packageName, snapshot.deepLinkActivityName,
+                            snapshot.detectedDeepLinkUris, port, mode);
+                    if (outcome.viaDeepLink) {
+                        ProxyLog.add("[启动] 步骤2/2 拉起游戏: 成功（走深链）");
+                        ProxyLog.add("[启动] 完成: 等待游戏请求本地代理；若一直无请求，请回看上方诊断");
+                    } else {
+                        ProxyLog.add("[启动] 步骤2/2 拉起游戏: 降级（仅用启动器打开，未走深链）");
+                        ProxyLog.add("[启动] 完成: 本地代理可能不生效，原因见上方 [深链] 段落");
+                    }
                     main.post(new Runnable() {
                         @Override
                         public void run() {
                             renderStatus();
-                            showMessage("已启动代理并拉起游戏，回游戏即可登录/切换账号。",
-                                    StatusTone.SUCCESS);
+                            if (outcome.viaDeepLink) {
+                                showMessage("已启动代理并拉起游戏，回游戏即可登录/切换账号。",
+                                        StatusTone.SUCCESS);
+                            } else {
+                                showMessage("游戏已打开，但未通过深链拉起，本地代理可能不生效；请尝试把游戏更新到最新版本。",
+                                        StatusTone.WARNING);
+                            }
                         }
                     });
                 } catch (Throwable t) {
                     final String error = textOf(t);
+                    ProxyLog.add("[启动] 失败于 " + step + ": " + error);
+                    ProxyLog.add("[启动] 结束: 游戏未拉起，请查看上方 [深链] 段落诊断与「可能原因」");
                     main.post(new Runnable() {
                         @Override
                         public void run() {

@@ -43,8 +43,8 @@ android {
         applicationId "cn.ratwl.androidloginios"
         minSdk 26
         targetSdk 36
-        versionCode 84
-        versionName "0.9.6"
+        versionCode 88
+        versionName "0.9.7"
     }
 
     signingConfigs {
