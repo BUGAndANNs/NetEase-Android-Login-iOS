@@ -15,12 +15,23 @@ public final class BridgePrefs {
     public static final String KEY_SELECTED_PACKAGE = "selected_package";
     public static final String KEY_SELECTED_NAME = "selected_name";
     public static final String KEY_TEMP_URIS = "temporary_uris";
+    private static final String KEY_SECURITY_NOTICE_ACK_VERSION = "security_notice_ack_version";
+    private static final int CURRENT_SECURITY_NOTICE_VERSION = 1;
 
     private BridgePrefs() {
     }
 
     public static SharedPreferences get(Context context) {
         return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** 首次启动安全提醒是否已确认（版本递增后可再次提示）。 */
+    public static boolean isSecurityNoticeAccepted(Context context) {
+        return get(context).getInt(KEY_SECURITY_NOTICE_ACK_VERSION, 0) >= CURRENT_SECURITY_NOTICE_VERSION;
+    }
+
+    public static void markSecurityNoticeAccepted(Context context) {
+        get(context).edit().putInt(KEY_SECURITY_NOTICE_ACK_VERSION, CURRENT_SECURITY_NOTICE_VERSION).apply();
     }
 
     public static String seedModeKey(String packageName) {

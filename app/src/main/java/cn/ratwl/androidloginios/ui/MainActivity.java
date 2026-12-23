@@ -348,6 +348,13 @@ public class MainActivity extends Activity {
 
         applyResponsiveLayout();
         setContentView(root);
+        if (!BridgePrefs.isSecurityNoticeAccepted(this)) {
+            SecurityNoticeDialog.show(this, p, new Runnable() {
+                @Override public void run() {
+                    BridgePrefs.markSecurityNoticeAccepted(MainActivity.this);
+                }
+            });
+        }
     }
 
     /** 按当前屏幕尺寸应用单栏 / 宽屏双栏、最大内容宽度、短横屏紧凑间距。 */

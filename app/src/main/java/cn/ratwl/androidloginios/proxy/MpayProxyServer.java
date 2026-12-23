@@ -431,7 +431,7 @@ public class MpayProxyServer {
         user.put("display_username", session.nick);
         user.put("nickname", session.nick);
         user.put("need_mask", false);
-        user.put("realname_status", 1);
+        user.put("realname_status", 2);
         user.put("realname_verify_status", 2);
         user.put("need_aas", false);
         user.put("mobile_bind_status", 0);
