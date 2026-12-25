@@ -7,6 +7,7 @@ import cn.ratwl.androidloginios.channel.ChannelModels.ChannelSession;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
 import cn.ratwl.androidloginios.channel.ChannelModels.QrPollResult;
 import cn.ratwl.androidloginios.channel.ChannelModels.QrStartResult;
+import cn.ratwl.androidloginios.channel.provider.AppleChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.BilibiliChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.HonorChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.HuaweiChannelProvider;
@@ -59,6 +60,9 @@ public final class ChannelSessionManager {
             });
             case UC: return safe(new SessionCall() {
                 @Override public ChannelSession run() throws Exception { return UcChannelProvider.prepareSession(context, gameKey, config); }
+            });
+            case APPLE: return safe(new SessionCall() {
+                @Override public ChannelSession run() throws Exception { return AppleChannelProvider.prepareSession(context, gameKey, config); }
             });
             default: return null;
         }

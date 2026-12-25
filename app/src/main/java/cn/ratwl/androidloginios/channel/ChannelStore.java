@@ -97,6 +97,9 @@ public final class ChannelStore {
                 key = cred.optString("accountId", "");
                 if (key.trim().isEmpty()) key = cred.optString("sid", "");
                 break;
+            case APPLE:
+                key = cred.optString("uid", "");
+                break;
             default:
                 key = firstNonBlank(cred, "uid", "openId", "userId", "openid", "accountId", "subOpenId");
                 break;
@@ -297,6 +300,8 @@ public final class ChannelStore {
                 return !cred.optString("openid").isEmpty() && !cred.optString("atk").isEmpty();
             case UC:
                 return !cred.optString("sid").isEmpty() || !cred.optString("refreshToken").isEmpty();
+            case APPLE:
+                return !cred.optString("uid").isEmpty() && !cred.optString("token").isEmpty();
             default:
                 return false;
         }

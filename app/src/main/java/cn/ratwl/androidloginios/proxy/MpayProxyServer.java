@@ -245,14 +245,16 @@ public class MpayProxyServer {
                 qrcode.put("status", 2);
                 qrcode.put("uuid", uuid);
                 qrcode.put("valid", 1);
+                int srcClientType = armedChannel == ChannelType.APPLE ? 2 : 1;
                 JSONObject loginInfo = new JSONObject();
                 loginInfo.put("login_channel", armedChannel.loginChannel);
-                loginInfo.put("src_client_type", 1);
+                loginInfo.put("src_client_type", srcClientType);
                 loginInfo.put("code", "bridge_" + armedChannel.loginChannel + "_" + uuid);
                 JSONObject resp = new JSONObject();
                 resp.put("qrcode", qrcode);
                 resp.put("login_info", loginInfo);
-                ProxyLog.add("<< 拦截 qrcode/query -> status=2 (" + armedChannel.loginChannel + ")");
+                ProxyLog.add("<< 拦截 qrcode/query -> status=2 (" + armedChannel.loginChannel
+                        + ", src=" + srcClientType + ")");
                 writeJson(out, 200, resp.toString());
                 return;
             }
@@ -269,8 +271,11 @@ public class MpayProxyServer {
                     writeJson(out, 500, "{\"code\":1001,\"reason\":\"channel_session_expired\"}");
                     return;
                 }
-                String userJson = buildChannelExchangeUserJson(session);
-                ProxyLog.add("<< 注入渠道凭据成功: ch=" + session.loginChannel + " (" + session.diag + ")");
+                String userJson = armedChannel == ChannelType.APPLE
+                        ? buildAppleExchangeUserJson(session, armedCurrent.persistQrLogin)
+                        : buildChannelExchangeUserJson(session);
+                ProxyLog.add("<< 注入" + armedChannel.shortName + "凭据成功: ch="
+                        + session.loginChannel + " (" + session.diag + ")");
                 writeJson(out, 200, userJson);
                 return;
             }
@@ -336,7 +341,7 @@ public class MpayProxyServer {
             if (!isFormPost || getQueryParam(query, "app_channel") != null) {
                 forwardTarget = replaceQueryParam(forwardTarget, "app_channel", IOS_APP_CHANNEL);
             }
-            rewriteNote = " [iOS关联: cv=" + iosCv + ", app_channel=" + IOS_APP_CHANNEL + "]";
+            rewriteNote = " [iOS登录: cv=" + iosCv + ", app_channel=" + IOS_APP_CHANNEL + "]";
         }
         long t0 = System.currentTimeMillis();
         String modeTag = mode.displayName();
@@ -356,26 +361,26 @@ public class MpayProxyServer {
         ProxyLog.add("[" + modeTag + "] " + method + " " + path + rewriteNote + " -> HTTP "
                 + up.statusCode + " (" + up.body.length + "B, " + dt + "ms)" + errHint);
 
+        boolean isIosTarget = mode == ProxyTargetMode.OFFICIAL_IOS || channel == ChannelType.APPLE;
         if (up.statusCode == 200 && matchesConfigPath(path)) {
-            boolean isOfficialIos = mode == ProxyTargetMode.OFFICIAL_IOS;
             String configCv = getQueryParam(query, "cv");
             if (configCv == null || configCv.isEmpty()) {
                 configCv = extractCvFromUserAgent(headerValue(headers, "user-agent"));
             }
             writeResponse(out, up.statusCode, "application/json; charset=utf-8",
-                    patchConfig(up.body, isOfficialIos && isLegacyMpayVersion(configCv)), null);
+                    patchConfig(up.body, isIosTarget && isLegacyMpayVersion(configCv)), null);
             return;
         }
         if (up.statusCode == 200 && matchesLoginMethodsPath(path)) {
             writeResponse(out, up.statusCode, "application/json; charset=utf-8",
-                    patchLoginMethods(up.body, channelArmed), null);
+                    patchLoginMethods(up.body, channelArmed, mode == ProxyTargetMode.OFFICIAL_IOS), null);
             return;
         }
 
-        if ((mode == ProxyTargetMode.OFFICIAL_IOS || mode == ProxyTargetMode.OFFICIAL_ANDROID)
+        if ((isIosTarget || mode == ProxyTargetMode.OFFICIAL_ANDROID)
                 && (up.statusCode == 200 || up.statusCode == 201) && up.body.length > 0) {
-            int targetClientType = mode == ProxyTargetMode.OFFICIAL_IOS ? 2 : 1;
-            String tag = mode == ProxyTargetMode.OFFICIAL_IOS ? "iOS" : "安卓";
+            int targetClientType = isIosTarget ? 2 : 1;
+            String tag = isIosTarget ? "iOS" : "安卓";
             // 扫码兑换 token 时只有开启「记住账号」才写入 is_from_ticket_login（上游 v2.0.2）
             boolean isQrExchange = path.endsWith("/api/users/login/qrcode/exchange_token");
             boolean persistAccount = !isQrExchange || (current != null && current.persistQrLogin);
@@ -433,6 +438,37 @@ public class MpayProxyServer {
         } catch (Throwable t) {
             return origBytes;
         }
+    }
+
+    /** Apple ID 渠道换票专用 user JSON（上游 v2.2.0 buildAppleExchangeUserJson）。 */
+    private String buildAppleExchangeUserJson(ChannelSession session, boolean persistAccount) throws Exception {
+        JSONObject pcExt = new JSONObject();
+        pcExt.put("src_client_type", 2);
+        pcExt.put("is_remember", false);
+        if (persistAccount) pcExt.put("is_from_ticket_login", true);
+
+        JSONObject user = new JSONObject();
+        user.put("id", session.uid);
+        user.put("token", session.session);
+        user.put("login_channel", "netease");
+        user.put("login_type", 22);
+        user.put("client_username", session.nick);
+        user.put("display_username", session.nick);
+        user.put("nickname", session.nick);
+        user.put("need_mask", false);
+        user.put("realname_status", parseIntOr(session.extraSauth.get("realname_status"), 1));
+        user.put("realname_verify_status", parseIntOr(session.extraSauth.get("realname_verify_status"), 2));
+        user.put("need_aas", false);
+        user.put("mobile_bind_status", parseIntOr(session.extraSauth.get("mobile_bind_status"), 0));
+        user.put("related_login_status", parseIntOr(session.extraSauth.get("related_login_status"), 0));
+        user.put("force_realname", 0);
+        user.put("pc_ext_info", pcExt);
+        return new JSONObject().put("user", user).toString();
+    }
+
+    private static int parseIntOr(String raw, int fallback) {
+        if (raw == null) return fallback;
+        try { return Integer.parseInt(raw.trim()); } catch (Throwable t) { return fallback; }
     }
 
     private String buildChannelExchangeUserJson(ChannelSession session)  throws Exception {
@@ -548,7 +584,7 @@ public class MpayProxyServer {
         if (!qr.has("reason")) qr.put("reason", "");
     }
 
-    private byte[] patchLoginMethods(byte[] origBytes, boolean channelBridgeActive) {
+    private byte[] patchLoginMethods(byte[] origBytes, boolean channelBridgeActive, boolean enableAppleWebLogin) {
         try {
             JSONObject root = new JSONObject(new String(origBytes, StandardCharsets.UTF_8));
             root.put("expire_time", 0);
@@ -557,6 +593,18 @@ public class MpayProxyServer {
             if (entrance == null) {
                 entrance = new JSONArray();
                 root.put("entrance", entrance);
+            }
+            boolean hasAppleMethod = false;
+            for (int g = 0; g < entrance.length() && !hasAppleMethod; g++) {
+                JSONArray grp = entrance.optJSONArray(g);
+                if (grp == null) continue;
+                for (int i = 0; i < grp.length(); i++) {
+                    JSONObject item = grp.optJSONObject(i);
+                    if (item != null && item.optInt("type", -1) == 22) {
+                        hasAppleMethod = true;
+                        break;
+                    }
+                }
             }
             JSONArray firstGroup = entrance.length() > 0 ? entrance.optJSONArray(0) : null;
             JSONObject existingQr = null;
@@ -582,6 +630,17 @@ public class MpayProxyServer {
             if (channelBridgeActive) rebuilt.put(qrMethod);
             for (int i = 0; i < others.length(); i++) rebuilt.put(others.opt(i));
             if (!channelBridgeActive) rebuilt.put(qrMethod);
+            if (enableAppleWebLogin && !hasAppleMethod) {
+                JSONObject appleMethod = new JSONObject();
+                appleMethod.put("login_url", "");
+                appleMethod.put("name", "通过Apple登录");
+                appleMethod.put("icon_url", "");
+                appleMethod.put("text_color", "");
+                appleMethod.put("hot", false);
+                appleMethod.put("type", 22);
+                appleMethod.put("icon_url_large", "");
+                rebuilt.put(appleMethod);
+            }
             entrance.put(0, rebuilt);
 
             JSONObject config = root.optJSONObject("config");
@@ -596,9 +655,21 @@ public class MpayProxyServer {
                 c17.put("binding", false);
                 config.put("17", c17);
             }
+            if (enableAppleWebLogin && !config.has("22")) {
+                JSONObject c22 = new JSONObject();
+                c22.put("bind_guest", false);
+                c22.put("binding", false);
+                c22.put("select_platforms", new JSONArray());
+                c22.put("user_icon_url", "");
+                c22.put("mobile_related_login", false);
+                c22.put("welcome_icon_url", "");
+                config.put("22", c22);
+            }
             ProxyLog.add(channelBridgeActive
                     ? "<< 常驻扫码已置顶 (/login_methods: 渠道服秒登)"
-                    : "<< 常驻扫码已注入 (/login_methods: 扫码登录)");
+                    : enableAppleWebLogin
+                        ? "<< 常驻扫码+Apple登录已注入 (/login_methods)"
+                        : "<< 常驻扫码已注入 (/login_methods: 扫码登录)");
             return root.toString().getBytes(StandardCharsets.UTF_8);
         } catch (Throwable t) {
             ProxyLog.add("patchLoginMethods 失败，原样透传: " + t.getMessage());
@@ -774,7 +845,8 @@ public class MpayProxyServer {
     private static boolean matchesMobileIosBridgePath(String path) {
         return "/mpay/api/users/login/mobile/verify_sms".equals(path)
                 || "/mpay/api/users/login/mobile/verify_one_click".equals(path)
-                || "/mpay/api/users/login/mobile/finish".equals(path);
+                || "/mpay/api/users/login/mobile/finish".equals(path)
+                || "/mpay/api/users/login/apple/auth".equals(path);
     }
 
     private static String extractCvFromUserAgent(String userAgent) {

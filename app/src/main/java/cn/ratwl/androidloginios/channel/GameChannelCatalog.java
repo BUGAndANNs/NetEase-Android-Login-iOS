@@ -617,12 +617,12 @@ public final class GameChannelCatalog {
     }
 
     public static ChannelConfig resolveConfig(Context context, String packageName, String detectedGameId, ChannelType channel) {
-        ChannelConfig custom = ChannelStore.loadCustomConfig(context, packageName, channel);
-        if (custom != null) return custom;
-        Map<String, CatalogGameEntry> catalog = loadCatalog(context).games;
         String gameId = resolveGameIdForPackage(context, packageName, detectedGameId);
+        ChannelConfig custom = ChannelStore.loadCustomConfig(context, packageName, channel);
+        if (custom != null) return enrichAppleConfig(custom, gameId, detectedGameId);
+        Map<String, CatalogGameEntry> catalog = loadCatalog(context).games;
         CatalogGameEntry entry = catalog.get(gameId);
-        if (entry == null) {
+        if (entry == null && packageName != null && !packageName.trim().isEmpty()) {
             for (CatalogGameEntry e : catalog.values()) {
                 if (e.packages.contains(packageName)) { entry = e; break; }
             }
@@ -630,7 +630,24 @@ public final class GameChannelCatalog {
         if (entry == null) return null;
         JSONObject raw = entry.channels.get(channel.catalogKey());
         if (raw == null) return null;
-        return ChannelConfig.fromJson(channel, raw, false);
+        return enrichAppleConfig(ChannelConfig.fromJson(channel, raw, false), entry.gameId, detectedGameId);
+    }
+
+    /** Apple ID 渠道的 game_id / jf_game_id 自动补全（上游 v2.2.0 enrichAppleConfig）。 */
+    private static ChannelConfig enrichAppleConfig(ChannelConfig config, String catalogGameId, String detectedGameId) {
+        if (config.channel != ChannelType.APPLE) return config;
+        if (!config.getBoolean("enabled", true)) return null;
+        String shortId = config.get("jf_game_id");
+        if (shortId.isEmpty()) shortId = normalizeShortGameId(catalogGameId);
+        String effectiveGameId = config.get("game_id");
+        if (effectiveGameId.isEmpty() && detectedGameId != null) effectiveGameId = detectedGameId.trim();
+        if (effectiveGameId.isEmpty()) effectiveGameId = catalogGameId == null ? "" : catalogGameId;
+        if (effectiveGameId.isEmpty()) return null;
+        Map<String, String> merged = new LinkedHashMap<>(config.params);
+        merged.put("enabled", "true");
+        merged.put("game_id", effectiveGameId);
+        if (!shortId.isEmpty()) merged.put("jf_game_id", shortId);
+        return new ChannelConfig(config.channel, config.sdkVersion, merged, config.custom);
     }
 
     public static Set<ChannelType> supportedChannelsFor(Context context, String packageName, String detectedGameId) {

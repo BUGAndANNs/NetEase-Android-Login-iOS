@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -43,6 +44,7 @@ import cn.ratwl.androidloginios.channel.ChannelSessionManager;
 import cn.ratwl.androidloginios.channel.GameChannelCatalog;
 import cn.ratwl.androidloginios.channel.net.ChannelHttp;
 import cn.ratwl.androidloginios.channel.net.JsonUtil;
+import cn.ratwl.androidloginios.channel.provider.AppleChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.M4399ChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.MyAppQqChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.OppoChannelProvider;
@@ -75,6 +77,11 @@ public final class ChannelWebLoginActivity extends Activity {
     private String gameKey;
     private ChannelConfig config;
     private String qrWebUrl;
+
+    // Apple MPay WebView login state
+    private AppleChannelProvider.AppleDeviceState appleDevState;
+    private String appleGameId = "";
+    private String appleJfGameId = "";
 
     // OPPO JSBridge popup state
     private OppoChannelProvider.OppoDeviceState oppoDevState;
@@ -136,6 +143,7 @@ public final class ChannelWebLoginActivity extends Activity {
 
     private String channelWebTitle() {
         switch (channel) {
+            case APPLE: return "Apple ID 登录";
             case M4399: return "4399 账号登录";
             case BILIBILI: return "哔哩哔哩账号登录";
             case HUAWEI: return "华为账号登录";
@@ -151,6 +159,7 @@ public final class ChannelWebLoginActivity extends Activity {
 
     private int brandColor() {
         switch (channel) {
+            case APPLE: return 0xFF1E293B;
             case M4399: return 0xFF16A34A;
             case BILIBILI: return 0xFFFB7299;
             case HUAWEI: return 0xFFCF0A2C;
@@ -173,6 +182,7 @@ public final class ChannelWebLoginActivity extends Activity {
 
     private static int brandDrawable(ChannelType ch) {
         switch (ch) {
+            case APPLE: return R.drawable.ic_brand_apple;
             case M4399: return R.drawable.ic_brand_4399;
             case BILIBILI: return R.drawable.ic_brand_bilibili;
             case HUAWEI: return R.drawable.ic_brand_huawei;
@@ -298,6 +308,9 @@ public final class ChannelWebLoginActivity extends Activity {
                 }
                 wv.addJavascriptInterface(new OppoNativeBridge(dev, isPopup), "HeytapNativeApi");
                 break;
+            case APPLE:
+                if (!isPopup) wv.addJavascriptInterface(new AppleMpayBridge(), "NeteaseAppleWebBridge");
+                break;
             default:
                 break;
         }
@@ -306,7 +319,27 @@ public final class ChannelWebLoginActivity extends Activity {
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(wv, true);
 
-        wv.setWebChromeClient(new WebChromeClient());
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                super.onProgressChanged(view, newProgress);
+                if (!isPopup && channel == ChannelType.APPLE && view != null && newProgress >= 80) {
+                    maybeInjectAppleMpayBridge(view, view.getUrl());
+                }
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                if (!isPopup && channel == ChannelType.APPLE && isNetEaseMkeyUrl(url)
+                        && message != null && !message.trim().isEmpty()) {
+                    if (handleAppleMpayAlertPayload(message)) {
+                        if (result != null) result.confirm();
+                        return true;
+                    }
+                }
+                return super.onJsAlert(view, url, message, result);
+            }
+        });
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -341,6 +374,8 @@ public final class ChannelWebLoginActivity extends Activity {
                     completeVivo(url);
                 } else if (channel == ChannelType.MYAPP_QQ) {
                     handleNavigationUrl(url);
+                } else if (channel == ChannelType.APPLE) {
+                    maybeInjectAppleMpayBridge(view, url);
                 }
             }
         });
@@ -397,6 +432,44 @@ public final class ChannelWebLoginActivity extends Activity {
             case MYAPP_QQ:
                 statusView.setText("请在下方完成 QQ 账号授权");
                 wv.loadUrl(MyAppQqChannelProvider.buildLoginUrl(config));
+                break;
+            case APPLE:
+                statusView.setText("正在初始化 Apple ID 网页登录...");
+                final String gid = blankTo(config.get("game_id"), gameKey);
+                final String jfGid = blankTo(config.get("jf_game_id"),
+                        GameChannelCatalog.normalizeShortGameId(gid));
+                appleGameId = gid;
+                appleJfGameId = jfGid;
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            AppleChannelProvider.AppleDeviceState dev =
+                                    AppleChannelProvider.ensureDevice(
+                                            ChannelWebLoginActivity.this, gameKey, gid, jfGid);
+                            appleDevState = dev;
+                            final String loginUrl = AppleChannelProvider.buildWebLoginUrl(
+                                    gid, jfGid, dev.deviceId);
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    statusView.setText("请在下方使用 Apple ID 登录（完成后自动返回）");
+                                    wv.loadUrl(loginUrl);
+                                }
+                            });
+                        } catch (final Throwable err) {
+                            ProxyLog.add("[Apple] 初始化网页登录失败: " + String.valueOf(err.getMessage()));
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    statusView.setText("初始化失败: " + String.valueOf(err.getMessage()));
+                                    Toast.makeText(ChannelWebLoginActivity.this,
+                                            blankTo(err.getMessage(), "初始化失败"), Toast.LENGTH_LONG).show();
+                                }
+                            });
+                        }
+                    }
+                }).start();
                 break;
             default:
                 finish();
@@ -989,6 +1062,128 @@ public final class ChannelWebLoginActivity extends Activity {
         }).start();
     }
 
+    // ── Apple ID (NetEase MPay WebView JSBridge) ────────────────────────
+
+    private static boolean isNetEaseMkeyUrl(String url) {
+        if (isBlank(url)) return false;
+        try {
+            String host = Uri.parse(url).getHost();
+            return host != null && host.equalsIgnoreCase("service.mkey.163.com");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void maybeInjectAppleMpayBridge(WebView view, String url) {
+        if (!isNetEaseMkeyUrl(url)) return;
+        view.evaluateJavascript(APPLE_MPAY_JS_BRIDGE_SHIM, null);
+    }
+
+    private boolean handleAppleMpayAlertPayload(String raw) {
+        JSONObject obj;
+        try { obj = new JSONObject(raw); } catch (Throwable t) { return false; }
+        String method = obj.optString("method", "");
+        final String arg1 = obj.optString("arg1", "");
+        if ("onUserLogin".equals(method) || "onVerify".equals(method)) {
+            if (!arg1.isEmpty()) completeApple(arg1);
+            return true;
+        }
+        if ("onError".equals(method)) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { statusView.setText("Apple 授权异常 (code=" + arg1 + ")"); }
+            });
+            return true;
+        }
+        if ("closeWindow".equals(method)) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { if (!handled.get()) finish(); }
+            });
+            return true;
+        }
+        if ("toast".equals(method) || "alert".equals(method)) {
+            if (!arg1.isEmpty()) {
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        Toast.makeText(ChannelWebLoginActivity.this, arg1, Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private final class AppleMpayBridge {
+        @JavascriptInterface
+        public void onUserLogin(String userJson) {
+            if (!isBlank(userJson)) completeApple(userJson);
+        }
+
+        @JavascriptInterface
+        public void onVerify(String userJson) {
+            if (!isBlank(userJson)) completeApple(userJson);
+        }
+
+        @JavascriptInterface
+        public void onError(String code) {
+            final String shown = orEmpty(code);
+            runOnUiThread(new Runnable() {
+                @Override public void run() { statusView.setText("Apple 授权异常 (code=" + shown + ")"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void onToast(String msg) {
+            if (isBlank(msg)) return;
+            final String shown = msg;
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    Toast.makeText(ChannelWebLoginActivity.this, shown, Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void closeWindow() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { if (!handled.get()) finish(); }
+            });
+        }
+    }
+
+    private void completeApple(final String rawUserJson) {
+        final AppleChannelProvider.AppleDeviceState dev = appleDevState;
+        if (dev == null || !handled.compareAndSet(false, true)) return;
+        runOnUiThread(new Runnable() {
+            @Override public void run() { statusView.setText("已捕获 Apple ID 授权，正在保存账号..."); }
+        });
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final String nick = AppleChannelProvider.completeWebLogin(
+                            ChannelWebLoginActivity.this, gameKey, appleGameId, appleJfGameId,
+                            dev, rawUserJson);
+                    ProxyLog.add("[Apple] 网页登录成功: " + nick);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { finishWithSuccess(nick); }
+                    });
+                } catch (final Throwable err) {
+                    handled.set(false);
+                    ProxyLog.add("[Apple] 解析授权结果失败: " + String.valueOf(err.getMessage()));
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            statusView.setText("Apple 授权失败: " + String.valueOf(err.getMessage()));
+                            Toast.makeText(ChannelWebLoginActivity.this,
+                                    blankTo(err.getMessage(), "Apple 授权失败"), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
     private void finishWithSuccess(String nick) {
         Toast.makeText(this, channel.displayName + " 登录成功：" + nick, Toast.LENGTH_SHORT).show();
         Intent result = new Intent();
@@ -1027,6 +1222,35 @@ public final class ChannelWebLoginActivity extends Activity {
                                       String detectedGameId) {
         return createIntent(context, channel, packageName, detectedGameId, null);
     }
+
+    /** 对应上游 APPLE_MPAY_JS_BRIDGE_SHIM：为网易 MPay Apple 授权页补齐 JSBridge。 */
+    private static final String APPLE_MPAY_JS_BRIDGE_SHIM = String.join("\n", new String[]{
+            "(function(){",
+            "  if (window.__neteaseAppleBridgeInjected) return;",
+            "  window.__neteaseAppleBridgeInjected = true;",
+            "  var toStr = function(v){ return (typeof v === 'string') ? v : JSON.stringify(v); };",
+            "  window.NeteaseMpayJSBridge = window.NeteaseMpayJSBridge || {};",
+            "  window.NeteaseMpayJSBridge.Common = {",
+            "    getConfig: function(cb){",
+            "      try { if (cb && cb.success) cb.success('{\"orientation\":0,\"version\":\"5.19.2\",\"debug_mode\":false,\"app_type\":\"ios\"}'); } catch(e){}",
+            "    },",
+            "    onUserLogin: function(u){ try { window.NeteaseAppleWebBridge.onUserLogin(toStr(u)); } catch(e){} },",
+            "    onVerify: function(u){ try { window.NeteaseAppleWebBridge.onVerify(toStr(u)); } catch(e){} },",
+            "    onError: function(c){ try { window.NeteaseAppleWebBridge.onError(String(c)); } catch(e){} },",
+            "    closeWindow: function(){ try { window.NeteaseAppleWebBridge.closeWindow(); } catch(e){} },",
+            "    toast: function(m){ try { window.NeteaseAppleWebBridge.onToast(String(m)); } catch(e){} },",
+            "    alert: function(m){ try { window.NeteaseAppleWebBridge.onToast(String(m)); } catch(e){} },",
+            "    changeNavigationTitle: function(){},",
+            "    setBackButton: function(){},",
+            "    onReady: function(){}",
+            "  };",
+            "  try {",
+            "    var ev = document.createEvent('Events');",
+            "    ev.initEvent('NeteaseMpayJSBridgeReady', true, true);",
+            "    document.dispatchEvent(ev);",
+            "  } catch(e){}",
+            "})();"
+    });
 
     // ── 辅助方法（对应 Kotlin 的 orEmpty / isBlank / substringAfter / toLongOrNull） ──
 

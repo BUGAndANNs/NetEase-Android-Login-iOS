@@ -18,6 +18,7 @@ public final class ChannelModels {
     }
 
     public enum ChannelType {
+        APPLE("apple", "netease", "Apple ID（iOS）", "Apple ID", "内置网页登录 Apple ID，游戏内扫码一步直进 iOS 官服，支持多账号切换", ChannelAuthKind.WEBVIEW),
         M4399("4399com", "4399com", "4399 渠道服", "4399", "内置网页完成 4399 授权并自动续期", ChannelAuthKind.WEBVIEW),
         BILIBILI("bilibili_sdk", "bilibili_sdk", "B 站渠道服", "B站", "哔哩哔哩 App 扫码登录并自动续期", ChannelAuthKind.QR_TEXT),
         HUAWEI("huawei", "huawei", "华为渠道服", "华为", "华为扫码或本机网页登录，实时签发登录凭据", ChannelAuthKind.QR_WEB),
@@ -108,6 +109,7 @@ public final class ChannelModels {
                 case MYAPP: return !get("wxAppId").isEmpty() && !get("offerId").isEmpty();
                 case MYAPP_QQ: return !get("offerId").isEmpty();
                 case UC: return getInt("ucGameId") > 0;
+                case APPLE: return getBoolean("enabled", true) && !get("game_id").isEmpty();
                 default: return false;
             }
         }
@@ -126,6 +128,11 @@ public final class ChannelModels {
         public static List<Pair> editableKeysFor(ChannelType channel) {
             List<Pair> list = new ArrayList<>();
             switch (channel) {
+                case APPLE:
+                    list.add(new Pair("enabled", "是否启用 (true / false)"));
+                    list.add(new Pair("game_id", "网易 Game ID (如 ma75 / h55)"));
+                    list.add(new Pair("jf_game_id", "短 Game ID (可选)"));
+                    break;
                 case M4399:
                     list.add(new Pair("gameKey", "Game Key (如 114816)"));
                     list.add(new Pair("bid", "渠道包名 (如 com.netease.sky.m4399)"));
@@ -186,6 +193,7 @@ public final class ChannelModels {
                 case OPPO: return "6070105";
                 case MYAPP: case MYAPP_QQ: return "2.2.2";
                 case UC: return "9.7.12.0";
+                case APPLE: return "5.19.2";
                 default: return "";
             }
         }

@@ -333,6 +333,7 @@ public final class ProxyFloatingOverlay {
             ChannelType ch = ((ProxyTargetMode.Channel) mode).channelType;
             int res;
             switch (ch) {
+                case APPLE: res = R.drawable.ic_brand_apple; break;
                 case M4399: res = R.drawable.ic_brand_4399; break;
                 case BILIBILI: res = R.drawable.ic_brand_bilibili; break;
                 case HUAWEI: res = R.drawable.ic_brand_huawei; break;

@@ -699,7 +699,7 @@ public class ProxyFragment extends android.app.Fragment {
         channelBox.removeAllViews();
         if (current == null) {
             channelBox.addView(channelHeader(0), UiKit.matchWrap());
-            channelBox.addView(UiKit.text(getActivity(), "选择目标游戏后，将自动显示该游戏支持的渠道服。",
+            channelBox.addView(UiKit.text(getActivity(), "选择目标游戏后，将自动显示该游戏支持的第三方渠道。",
                     11.5f, p.textDim, false), UiKit.matchWrap());
             return;
         }
@@ -712,7 +712,7 @@ public class ProxyFragment extends android.app.Fragment {
         }
         if (supportedChannels.isEmpty()) {
             channelBox.addView(channelHeader(0), UiKit.matchWrap());
-            channelBox.addView(UiKit.text(getActivity(), "当前游戏暂未适配第三方渠道服，可使用上方官服模式。",
+            channelBox.addView(UiKit.text(getActivity(), "当前游戏暂未适配第三方渠道，可使用上方官服模式。",
                     11.5f, p.textDim, false), UiKit.matchWrap());
             return;
         }
@@ -771,7 +771,7 @@ public class ProxyFragment extends android.app.Fragment {
         Context ctx = getActivity();
         LinearLayout row = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
         LinearLayout left = UiKit.column(ctx);
-        left.addView(UiKit.text(ctx, "第三方安卓渠道服", 13.5f, p.text, true));
+        left.addView(UiKit.text(ctx, "第三方渠道", 13.5f, p.text, true));
         left.addView(UiKit.text(ctx, "点选渠道卡片登录或切换，启用后扫码自动秒登",
                 10.5f, p.textDim, false));
         row.addView(left, UiKit.weightedWrap(1f));
@@ -789,6 +789,7 @@ public class ProxyFragment extends android.app.Fragment {
         int light;
         int dark;
         switch (ch) {
+            case APPLE: light = 0xFF1E293B; dark = 0xFFFFFFFF; break;
             case M4399: light = 0xFF16A34A; dark = 0xFF4ADE80; break;
             case BILIBILI: light = 0xFFFB7299; dark = 0xFFFF85AD; break;
             case HUAWEI: light = 0xFFCF0A2C; dark = 0xFFF87171; break;
@@ -841,6 +842,7 @@ public class ProxyFragment extends android.app.Fragment {
 
     private static int brandDrawable(ChannelType ch) {
         switch (ch) {
+            case APPLE: return R.drawable.ic_brand_apple;
             case M4399: return R.drawable.ic_brand_4399;
             case BILIBILI: return R.drawable.ic_brand_bilibili;
             case HUAWEI: return R.drawable.ic_brand_huawei;
@@ -1411,7 +1413,8 @@ public class ProxyFragment extends android.app.Fragment {
         Context ctx = getActivity();
         ChannelType selected = selectedChannel();
         if (rememberRow != null) {
-            rememberRow.setVisibility(selected != null ? View.GONE : View.VISIBLE);
+            rememberRow.setVisibility(selected != null && selected != ChannelType.APPLE
+                    ? View.GONE : View.VISIBLE);
         }
         if (proxyPersistToggle != null) {
             proxyPersistToggle.setChecked(proxyQrPersist);

@@ -7,7 +7,7 @@
 | 功能 | 做什么 | 需要 root / Xposed |
 | --- | --- | --- |
 | iOS 登录 | 借游戏自带的网页桥写入 iOS 会话种子，同一账号重登落到 iOS 角色 | 否 |
-| 渠道服 / 本地代理 | 本机回环代理 + 9 家渠道登录，支持官服跨端和渠道服免扫码 | 否 |
+| 渠道服 / 本地代理 | 本机回环代理 + 10 家渠道登录，支持官服跨端和渠道服免扫码 | 否 |
 | Xposed 模块 | 把游戏伪装成 MuMu 模拟器，让官服 SDK 放出 Android / iOS / 鸿蒙 / PC 平台选择 | 是 |
 
 > 仅适配本人合法持有的账号，不修改游戏包体，不拦截账号密码和登录凭据。详见文末免责声明。
@@ -19,7 +19,7 @@
 | iOS 登录 | 渠道服 / 本地代理 | 模块 / 版本 |
 | :---: | :---: | :---: |
 | ![iOS 登录主界面](docs/screenshots/01-home.png) | ![渠道服卡片](docs/screenshots/02-channel.png) | ![适配范围与运行模式](docs/screenshots/03-scope.png) |
-| 选游戏，一键准备 iOS 会话 | 9 家渠道扫码、网页或短信登录，多账号切换 | 运行模式、适配范围和更新检查 |
+| 选游戏，一键准备 iOS 会话 | 10 家渠道扫码、网页、Apple ID 或短信登录，多账号切换 | 运行模式、适配范围和更新检查 |
 
 ---
 
@@ -35,7 +35,7 @@
 ### 渠道服 / 本地代理
 
 - 官服跨端：本机回环代理把目标游戏的请求转发到 `service.mkey.163.com`，按所选模式改写登录响应里的平台字段（安卓 `1` / iOS `2`）。
-- 9 家渠道：华为、荣耀、哔哩哔哩、应用宝（微信 / QQ）、OPPO、vivo、九游 / UC、4399。支持扫码、内置网页和短信验证码登录。
+- 10 家渠道：Apple ID（iOS，内置 36 款游戏支持）、华为、荣耀、哔哩哔哩、应用宝（微信 / QQ）、OPPO、vivo、九游 / UC、4399。支持扫码、内置网页、Apple ID 授权和短信验证码登录。
 - 多账号：同一「游戏 × 渠道」可保存多个账号，随时切换或删除。
 - 渠道目录：内置 49 款游戏，启动时静默同步自有仓库的审核版配置。
 - 可选悬浮窗：代理运行时挂在屏幕边缘，可切官服 / 渠道服、选账号、打开主界面或停代理。
@@ -129,7 +129,7 @@ app/src/main/
 │   └── xposed_init               # Xposed 入口声明
 ├── java/cn/ratwl/androidloginios/
 │   ├── bridge/                   # iOS 登录（回环服务、种子写入、桥活动探测）
-│   ├── channel/                  # 渠道服（9 家 Provider、账号存储、目录）
+│   ├── channel/                  # 渠道服（10 家 Provider、账号存储、目录）
 │   ├── proxy/                    # 本地 MPay 代理、悬浮窗、日志
 │   ├── core/                     # 运行环境检测、配置、文件日志
 │   ├── xposed/                   # 注入入口与各 Hook
@@ -146,7 +146,7 @@ app/src/main/
 
 ## 致谢与许可
 
-- [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)：`bridge/`、`channel/`、`proxy/` 基于其 Java 移植，界面与图标也参考了上游设计；渠道配置已对齐 v2.1.0。
+- [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)：`bridge/`、`channel/`、`proxy/` 基于其 Java 移植，界面与图标也参考了上游设计；渠道配置已对齐 v2.2.0。
 - [`Naptila/netease-mumu`](https://github.com/Naptila/netease-mumu)：MuMu 伪装思路与两个固定常量（`netease.mumu2_free_dev`、`V417IR`）。
 - 本项目为 GPL-3.0 衍生作品，同样以 GPL-3.0 发布，见 [LICENSE](LICENSE)。分发修改版本时需保留原始版权声明并开源。
 
