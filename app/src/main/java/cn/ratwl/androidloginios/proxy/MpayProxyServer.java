@@ -28,6 +28,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.Executors;
 import java.util.zip.GZIPInputStream;
 
@@ -45,6 +47,10 @@ public class MpayProxyServer {
 
     private static final String UPSTREAM_ORIGIN = "https://service.mkey.163.com";
     private static final String MPAY_QR_CV = "c3.15.0";
+    private static final String DEFAULT_IOS_MPAY_CV = "i5.19.2";
+    private static final String IOS_APP_CHANNEL = "app_store";
+    private static final Pattern UA_CV_PATTERN =
+            Pattern.compile("NeteaseMobileGame/([aAiIcC]?\\d+(?:\\.\\d+)*)");
     private static final int MAX_HEADER_LINE_BYTES = 8 * 1024;
     private static final int MAX_REQ_BODY_BYTES = 512 * 1024;
 
@@ -273,7 +279,7 @@ public class MpayProxyServer {
         // ── 转发到真实服务 service.mkey.163.com ──
         String forwardTarget = target;
         byte[] forwardBody = reqBody;
-        String qrRewriteNote = "";
+        String rewriteNote = "";
         if (path.endsWith("/api/qrcode/create_login")) {
             boolean isFormPost = "POST".equalsIgnoreCase(method)
                     && reqBody != null && reqBody.length > 0
@@ -309,11 +315,32 @@ public class MpayProxyServer {
                 note.append(e.getKey()).append('=').append(e.getValue());
                 first = false;
             }
-            qrRewriteNote = note.append(']').toString();
+            rewriteNote = note.append(']').toString();
+        } else if (mode == ProxyTargetMode.OFFICIAL_IOS && matchesMobileIosBridgePath(path)) {
+            boolean isFormPost = "POST".equalsIgnoreCase(method)
+                    && reqBody != null && reqBody.length > 0
+                    && headerValue(headers, "content-type").toLowerCase(Locale.US)
+                            .contains("application/x-www-form-urlencoded");
+            String rawBodyStr = isFormPost ? new String(reqBody, StandardCharsets.UTF_8) : "";
+            String origCv = getQueryParam(rawBodyStr, "cv");
+            if (origCv == null) origCv = getQueryParam(query, "cv");
+            String iosCv = toIosClientVersion(origCv);
+            if (isFormPost) {
+                String bodyStr = replaceFormParam(rawBodyStr, "cv", iosCv);
+                bodyStr = replaceFormParam(bodyStr, "app_channel", IOS_APP_CHANNEL);
+                forwardBody = bodyStr.getBytes(StandardCharsets.UTF_8);
+            }
+            if (!isFormPost || getQueryParam(query, "cv") != null) {
+                forwardTarget = replaceQueryParam(forwardTarget, "cv", iosCv);
+            }
+            if (!isFormPost || getQueryParam(query, "app_channel") != null) {
+                forwardTarget = replaceQueryParam(forwardTarget, "app_channel", IOS_APP_CHANNEL);
+            }
+            rewriteNote = " [iOS关联: cv=" + iosCv + ", app_channel=" + IOS_APP_CHANNEL + "]";
         }
         long t0 = System.currentTimeMillis();
         String modeTag = mode.displayName();
-        ProxyLog.add(">> [" + modeTag + "] " + method + " " + path + qrRewriteNote);
+        ProxyLog.add(">> [" + modeTag + "] " + method + " " + path + rewriteNote);
         UpstreamResult up = forwardToUpstream(method, forwardTarget, headers, forwardBody);
         long dt = System.currentTimeMillis() - t0;
         String errHint = "";
@@ -326,12 +353,17 @@ public class MpayProxyServer {
                 if (!c.isEmpty() || !r.isEmpty()) errHint = " [code=" + c + " " + r + "]";
             } catch (Throwable ignored) {}
         }
-        ProxyLog.add("[" + modeTag + "] " + method + " " + path + qrRewriteNote + " -> HTTP "
+        ProxyLog.add("[" + modeTag + "] " + method + " " + path + rewriteNote + " -> HTTP "
                 + up.statusCode + " (" + up.body.length + "B, " + dt + "ms)" + errHint);
 
         if (up.statusCode == 200 && matchesConfigPath(path)) {
+            boolean isOfficialIos = mode == ProxyTargetMode.OFFICIAL_IOS;
+            String configCv = getQueryParam(query, "cv");
+            if (configCv == null || configCv.isEmpty()) {
+                configCv = extractCvFromUserAgent(headerValue(headers, "user-agent"));
+            }
             writeResponse(out, up.statusCode, "application/json; charset=utf-8",
-                    patchConfig(up.body, mode == ProxyTargetMode.OFFICIAL_IOS), null);
+                    patchConfig(up.body, isOfficialIos && isLegacyMpayVersion(configCv)), null);
             return;
         }
         if (up.statusCode == 200 && matchesLoginMethodsPath(path)) {
@@ -440,7 +472,7 @@ public class MpayProxyServer {
         return new JSONObject().put("user", user).toString();
     }
 
-    private byte[] patchConfig(byte[] origBytes, boolean forceIosPlatform) {
+    private byte[] patchConfig(byte[] origBytes, boolean legacyMuMuIosFallback) {
         try {
             JSONObject root = new JSONObject(new String(origBytes, StandardCharsets.UTF_8));
             JSONObject cfg = root.optJSONObject("game");
@@ -463,9 +495,10 @@ public class MpayProxyServer {
                     patchQrObj(created);
                     modules.put("login.qrcode", created);
                 }
-                // 旧版 MPay（如 5.6.0）会丢弃 pc_ext_info.src_client_type（login_channel == "netease"），
-                // 并回退到 ad_platform_list 匹配 ro.build.id 时的 MuMu force_use_platform 配置（上游 v2.0.3）。
-                if (forceIosPlatform) {
+                // 旧版 MPay（< 5.10，如 5.6.0）会丢弃 pc_ext_info.src_client_type（login_channel == "netease"），
+                // 需要靠 ad_platform_list 匹配 ro.build.id 时的 MuMu force_use_platform 兼容；
+                // 新版 MPay（>= 5.10）不要注入，否则会把手机判成模拟器而关闭运营商一键登录（上游 v2.1.5）。
+                if (legacyMuMuIosFallback) {
                     JSONObject adPlatformList = cfg.optJSONObject("ad_platform_list");
                     if (adPlatformList == null) {
                         adPlatformList = new JSONObject();
@@ -485,7 +518,7 @@ public class MpayProxyServer {
                     loginModule.put("force_use_platform", 2);
                 }
             }
-            ProxyLog.add(forceIosPlatform
+            ProxyLog.add(legacyMuMuIosFallback
                     ? "<< 常驻扫码已启用 (/config, 含旧版 iOS 平台兼容)"
                     : "<< 常驻扫码已启用 (/config)");
             return root.toString().getBytes(StandardCharsets.UTF_8);
@@ -727,6 +760,7 @@ public class MpayProxyServer {
         return bos.toByteArray();
     }
 
+    /** 大小写不敏感读取请求头（上游 v2.1.5 findHeader）。 */
     private static String headerValue(Map<String, String> headers, String name) {
         if (headers == null) return "";
         for (Map.Entry<String, String> e : headers.entrySet()) {
@@ -735,6 +769,46 @@ public class MpayProxyServer {
             }
         }
         return "";
+    }
+
+    private static boolean matchesMobileIosBridgePath(String path) {
+        return "/mpay/api/users/login/mobile/verify_sms".equals(path)
+                || "/mpay/api/users/login/mobile/verify_one_click".equals(path)
+                || "/mpay/api/users/login/mobile/finish".equals(path);
+    }
+
+    private static String extractCvFromUserAgent(String userAgent) {
+        if (userAgent == null || userAgent.trim().isEmpty()) return null;
+        Matcher m = UA_CV_PATTERN.matcher(userAgent);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static boolean isLegacyMpayVersion(String rawCv) {
+        String s = rawCv == null ? "" : rawCv.trim();
+        int i = 0;
+        while (i < s.length() && !Character.isDigit(s.charAt(i))) i++;
+        String clean = s.substring(i);
+        if (clean.isEmpty()) return false;
+        String[] parts = clean.split("\\.");
+        int major;
+        try {
+            major = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        int minor = 0;
+        if (parts.length > 1) {
+            try { minor = Integer.parseInt(parts[1]); } catch (NumberFormatException ignored) {}
+        }
+        return major < 5 || (major == 5 && minor < 10);
+    }
+
+    private static String toIosClientVersion(String rawCv) {
+        String trimmed = rawCv == null ? "" : rawCv.trim();
+        if (trimmed.isEmpty()) return DEFAULT_IOS_MPAY_CV;
+        char first = Character.toLowerCase(trimmed.charAt(0));
+        if (first == 'i' || first == 'a') return "i" + trimmed.substring(1);
+        return DEFAULT_IOS_MPAY_CV;
     }
 
     private static String replaceFormParam(String rawParams, String key, String value) {
