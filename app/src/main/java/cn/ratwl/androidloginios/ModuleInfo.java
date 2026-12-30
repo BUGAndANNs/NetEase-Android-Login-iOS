@@ -12,7 +12,7 @@ public final class ModuleInfo {
     }
 
     /** 当前版本名（不带 versionCode），注入进程读不到包信息时兜底打日志。 */
-    public static final String VERSION = "0.9.9";
+    public static final String VERSION = "0.10.1";
 
     /** 公众号 */
     public static final String WECHAT_PUBLIC_ACCOUNT = "CNRatwl";

@@ -12,10 +12,14 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 
@@ -39,13 +43,17 @@ public final class DeepLinkLauncher {
 
     /** 目标包与深链组件的系统状态快照，仅用于失败原因分析。 */
     private static final class Diagnostics {
+        String packageName;
         boolean readable;
         boolean appEnabled = true;
         int appEnabledSetting;
         boolean componentFound;
+        String componentName;
         boolean componentEnabled = true;
         boolean componentExported;
         int componentEnabledSetting;
+        int ownResolvedEnabled;
+        int ownResolvedWithDisabled;
 
         boolean appDisabled() {
             return !appEnabled || appEnabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
@@ -94,6 +102,12 @@ public final class DeepLinkLauncher {
         ProxyLog.add("[深链] 开始拉起: 目标=" + packageName + "，模式=" + mode.displayName()
                 + "，本地代理=127.0.0.1:" + port + "，候选=" + bases.size() + " 条");
         Diagnostics diag = logPackageDiagnostics(context, packageName, activityClass, bases.iterator().next());
+        if (diag.componentFound && diag.componentDisabled()) {
+            if (tryRestoreDisabledComponent(context, diag)) {
+                diag = logPackageDiagnostics(context, packageName, activityClass, bases.iterator().next());
+                ProxyLog.add("[深链] 已恢复深链组件，重新诊断后继续拉起");
+            }
+        }
 
         int total = bases.size();
         int index = 0;
@@ -194,9 +208,11 @@ public final class DeepLinkLauncher {
     private static Diagnostics logPackageDiagnostics(Context context, String packageName,
                                                      String activityClass, String sampleBase) {
         Diagnostics d = new Diagnostics();
+        d.packageName = packageName;
         try {
             PackageManager pm = context.getPackageManager();
-            PackageInfo pi = pm.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES);
+            // 带 MATCH_DISABLED_COMPONENTS，才能区分「清单里没有组件」和「组件被系统禁用」
+            PackageInfo pi = getPackageInfoIncludingDisabled(pm, packageName);
             d.readable = true;
             long vc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? pi.getLongVersionCode() : pi.versionCode;
@@ -212,7 +228,9 @@ public final class DeepLinkLauncher {
                     if (ai.name == null) continue;
                     if (ai.name.equals(activityClass) || ai.name.endsWith(".UniDeepLinkActivity")) {
                         d.componentFound = true;
-                        ComponentName cn = new ComponentName(packageName, ai.name);
+                        d.componentName = ai.name;
+                        String owner = ai.packageName != null ? ai.packageName : packageName;
+                        ComponentName cn = new ComponentName(owner, ai.name);
                         d.componentEnabled = ai.enabled;
                         d.componentExported = ai.exported;
                         d.componentEnabledSetting = pm.getComponentEnabledSetting(cn);
@@ -220,12 +238,17 @@ public final class DeepLinkLauncher {
                                 + "（清单存在: enabled=" + (ai.enabled ? "是" : "否")
                                 + "，exported=" + (ai.exported ? "是" : "否")
                                 + "，系统开关=" + enabledSettingLabel(d.componentEnabledSetting) + "）");
+                        if (d.componentDisabled()) {
+                            ProxyLog.add("[深链] 诊断: 深链组件已被禁用，系统无法拉起；"
+                                    + "请在系统设置中恢复组件启用，或执行 pm enable "
+                                    + owner + "/" + ai.name);
+                        }
                     }
                 }
             }
             if (!d.componentFound) {
                 ProxyLog.add("[深链] 诊断: 游戏清单共 " + (acts == null ? 0 : acts.length)
-                        + " 个 Activity，未找到 " + activityClass + " 或 *UniDeepLinkActivity");
+                        + " 个 Activity（含已禁用），未找到 " + activityClass + " 或 *UniDeepLinkActivity");
             }
             if (sampleBase != null && !sampleBase.trim().isEmpty()) {
                 Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse(sampleBase.trim()));
@@ -234,18 +257,84 @@ public final class DeepLinkLauncher {
                 List<ResolveInfo> normal = pm.queryIntentActivities(probe, 0);
                 List<ResolveInfo> withDisabled = pm.queryIntentActivities(
                         probe, PackageManager.MATCH_DISABLED_COMPONENTS);
+                int ownEnabled = 0;
+                for (ResolveInfo ri : normal) {
+                    if (ri.activityInfo != null && packageName.equals(ri.activityInfo.packageName)) ownEnabled++;
+                }
                 int own = 0;
                 for (ResolveInfo ri : withDisabled) {
                     if (ri.activityInfo != null && packageName.equals(ri.activityInfo.packageName)) own++;
                 }
+                d.ownResolvedEnabled = ownEnabled;
+                d.ownResolvedWithDisabled = own;
                 ProxyLog.add("[深链] 诊断: 系统解析 " + sampleBase.trim()
-                        + " -> 命中 " + normal.size() + " 个（含禁用组件 " + withDisabled.size()
-                        + " 个；属于本包 " + own + " 个）");
+                        + " -> 命中 " + normal.size() + " 个（含禁用共 " + withDisabled.size()
+                        + " 个；属于本包 " + own + " 个，其中正常可解析 " + ownEnabled + " 个）");
             }
         } catch (Throwable t) {
             ProxyLog.add("[深链] 诊断失败: " + safeMessage(t));
         }
         return d;
+    }
+
+    private static PackageInfo getPackageInfoIncludingDisabled(PackageManager pm, String packageName)
+            throws PackageManager.NameNotFoundException {
+        try {
+            return pm.getPackageInfo(packageName,
+                    PackageManager.GET_ACTIVITIES | PackageManager.MATCH_DISABLED_COMPONENTS);
+        } catch (Throwable ignored) {
+            return pm.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES);
+        }
+    }
+
+    /** 已授权 root 时尝试一键恢复被停用的深链组件；返回是否确认恢复成功。 */
+    private static boolean tryRestoreDisabledComponent(Context context, Diagnostics d) {
+        if (d == null || !d.componentFound || !d.componentDisabled() || d.componentName == null) return false;
+        String cmd = "pm enable " + d.packageName + "/" + d.componentName;
+        try {
+            Process su = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            boolean exited = su.waitFor(20, TimeUnit.SECONDS);
+            if (!exited) {
+                su.destroy();
+                ProxyLog.add("[深链] 一键恢复: 等待 root 授权超时，请手动执行 " + cmd);
+                return false;
+            }
+            StringBuilder out = new StringBuilder();
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(su.getInputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (out.length() < 400) out.append(line).append(" ");
+            }
+            reader.close();
+            int code = su.exitValue();
+            ProxyLog.add("[深链] 一键恢复: su -c \"" + cmd + "\" → exit=" + code
+                    + (out.length() > 0 ? "，" + out.toString().trim() : ""));
+            if (code != 0) return false;
+
+            PackageManager pm = context.getPackageManager();
+            ComponentName cn = new ComponentName(d.packageName, d.componentName);
+            int state = pm.getComponentEnabledSetting(cn);
+            PackageInfo pi = getPackageInfoIncludingDisabled(pm, d.packageName);
+            if (pi.activities != null) {
+                for (ActivityInfo ai : pi.activities) {
+                    if (d.componentName.equals(ai.name)) {
+                        if (ai.enabled
+                                && state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                && state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                                && state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) {
+                            ProxyLog.add("[深链] 一键恢复: 深链组件已启用（系统开关="
+                                    + enabledSettingLabel(state) + "）");
+                            return true;
+                        }
+                    }
+                }
+            }
+            ProxyLog.add("[深链] 一键恢复: 命令已执行，但组件仍为禁用状态");
+        } catch (Throwable t) {
+            ProxyLog.add("[深链] 一键恢复: 不可用（" + safeMessage(t) + "），请手动执行 " + cmd);
+        }
+        return false;
     }
 
     private static String analyzeFailure(Diagnostics d, boolean anyNotFound,
@@ -257,19 +346,27 @@ public final class DeepLinkLauncher {
         if (d.appDisabled()) {
             reasons.add("游戏被停用或冻结");
         }
+        boolean componentDisabled = d.componentFound && d.componentDisabled();
+        if (componentDisabled) {
+            String fix = d.componentName != null
+                    ? "（可在应用设置中恢复组件启用，或执行 pm enable "
+                        + d.packageName + "/" + d.componentName + "）"
+                    : "";
+            reasons.add("深链组件被禁用，系统禁止拉起" + fix);
+        }
         if (d.readable && !d.componentFound) {
-            reasons.add("游戏清单里没有深链组件");
+            reasons.add("游戏清单（含已禁用组件）里没有深链组件");
         }
-        if (d.componentFound && !d.componentExported) {
+        if (d.componentFound && !d.componentExported && !componentDisabled) {
             reasons.add("深链组件未导出（exported=false），系统禁止外部启动");
-        }
-        if (d.componentFound && d.componentDisabled()) {
-            reasons.add("深链组件被禁用");
         }
         if (anyNotExported) {
             reasons.add("系统拒绝跨应用启动深链组件（not exported）");
         }
-        if (anyNotFound) {
+        if (!componentDisabled && d.ownResolvedEnabled == 0 && d.ownResolvedWithDisabled > 0) {
+            reasons.add("本包处理深链的组件处于禁用状态，系统正常解析不到");
+        }
+        if (!d.componentFound && anyNotFound) {
             reasons.add("系统找不到深链组件，常见原因是游戏版本过旧或安装包不含深链组件，建议更新游戏后重试");
         }
         if (reasons.isEmpty() && lastError != null) {

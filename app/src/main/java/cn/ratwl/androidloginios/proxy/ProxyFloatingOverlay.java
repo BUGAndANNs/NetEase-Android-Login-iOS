@@ -342,6 +342,7 @@ public final class ProxyFloatingOverlay {
                 case OPPO: res = R.drawable.ic_brand_oppo; break;
                 case MYAPP: res = R.drawable.ic_brand_wechat; break;
                 case MYAPP_QQ: res = R.drawable.ic_brand_qq; break;
+                case IOS_QQ: res = R.drawable.ic_brand_qq; break;
                 case UC: res = R.drawable.ic_brand_uc; break;
                 default: res = R.drawable.ic_brand_android; break;
             }
@@ -358,6 +359,7 @@ public final class ProxyFloatingOverlay {
                     case OPPO: tint = Color.parseColor("#34D399"); break;
                     case MYAPP: tint = Color.parseColor("#4ADE80"); break;
                     case MYAPP_QQ: tint = Color.parseColor("#38BDF8"); break;
+                    case IOS_QQ: tint = Color.parseColor("#38BDF8"); break;
                     default: tint = Color.WHITE; break;
                 }
                 icon.setColorFilter(tint);

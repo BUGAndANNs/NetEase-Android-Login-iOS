@@ -1,7 +1,7 @@
 {
   "version": "",
-  "config_version": 6,
-  "updated_at": "2026-12-25",
+  "config_version": 8,
+  "updated_at": "2026-12-30",
   "games": {
     "ba2": {
       "package": "com.netease.ms",
@@ -416,6 +416,10 @@
         },
         "apple": {
           "enabled": true
+        },
+        "ios_qq": {
+          "qq_app_id": "1106654694",
+          "game_id": "aecfscj3iyaaaajx-g-g78"
         }
       }
     },
@@ -819,8 +823,8 @@
           "sdk_version": "6.1.0.301"
         },
         "honor_sdk": {
-          "app_id": "786759",
-          "cp_id": "786760",
+          "app_id": "104451180",
+          "cp_id": "109999802650",
           "package_name": "com.netease.yhtj.honor",
           "sdk_version": "2.0.14.301"
         },
@@ -879,8 +883,8 @@
           "sdk_version": "6.1.0.301"
         },
         "honor_sdk": {
-          "app_id": "721250",
-          "cp_id": "721251",
+          "app_id": "104450270",
+          "cp_id": "109999802650",
           "package_name": "com.netease.l22.honor",
           "sdk_version": "2.0.9.301"
         },
@@ -991,10 +995,6 @@
           "wx_app_id": "wx365db603f56bf4da",
           "offer_id": "1109425751",
           "sdk_version": "2.2.2"
-        },
-        "oppo": {
-          "package_name": "com.netease.sky.nearme.gamecenter",
-          "sdk_version": "6070105"
         },
         "apple": {
           "enabled": true
@@ -1124,8 +1124,8 @@
           "sdk_version": "4.7.2.0"
         },
         "honor_sdk": {
-          "app_id": "786809",
-          "cp_id": "786810",
+          "app_id": "104450728",
+          "cp_id": "109999802650",
           "package_name": "com.netease.party.honor",
           "sdk_version": "2.0.17.301"
         },

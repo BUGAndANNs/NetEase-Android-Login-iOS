@@ -453,7 +453,9 @@ public final class GameChannelCatalog {
                 ProxyLog.add("[热更新] " + endpoint.label + " 云端 cfg v"
                         + parsed.meta.configVersion + " 不高于本地 cfg v" + current.meta.configVersion
                         + "，使用现有配置");
-                return CatalogSyncResult.upToDate(parsed.meta);
+                return CatalogSyncResult.upToDate(
+                        parsed.meta.configVersion < current.meta.configVersion
+                                ? current.meta : parsed.meta);
             } catch (Exception e) {
                 lastError = endpoint.label + ": " + (e.getMessage() != null ? e.getMessage() : "请求失败");
                 ProxyLog.add("[热更新] " + lastError);
@@ -619,7 +621,7 @@ public final class GameChannelCatalog {
     public static ChannelConfig resolveConfig(Context context, String packageName, String detectedGameId, ChannelType channel) {
         String gameId = resolveGameIdForPackage(context, packageName, detectedGameId);
         ChannelConfig custom = ChannelStore.loadCustomConfig(context, packageName, channel);
-        if (custom != null) return enrichAppleConfig(custom, gameId, detectedGameId);
+        if (custom != null) return enrichOfficialIosChannelConfig(custom, gameId, detectedGameId);
         Map<String, CatalogGameEntry> catalog = loadCatalog(context).games;
         CatalogGameEntry entry = catalog.get(gameId);
         if (entry == null && packageName != null && !packageName.trim().isEmpty()) {
@@ -630,12 +632,12 @@ public final class GameChannelCatalog {
         if (entry == null) return null;
         JSONObject raw = entry.channels.get(channel.catalogKey());
         if (raw == null) return null;
-        return enrichAppleConfig(ChannelConfig.fromJson(channel, raw, false), entry.gameId, detectedGameId);
+        return enrichOfficialIosChannelConfig(ChannelConfig.fromJson(channel, raw, false), entry.gameId, detectedGameId);
     }
 
-    /** Apple ID 渠道的 game_id / jf_game_id 自动补全（上游 v2.2.0 enrichAppleConfig）。 */
-    private static ChannelConfig enrichAppleConfig(ChannelConfig config, String catalogGameId, String detectedGameId) {
-        if (config.channel != ChannelType.APPLE) return config;
+    /** iOS 官服外置渠道（Apple ID / iOS QQ）的 game_id / jf_game_id 自动补全。 */
+    private static ChannelConfig enrichOfficialIosChannelConfig(ChannelConfig config, String catalogGameId, String detectedGameId) {
+        if (!config.channel.isOfficialIosChannel()) return config;
         if (!config.getBoolean("enabled", true)) return null;
         String shortId = config.get("jf_game_id");
         if (shortId.isEmpty()) shortId = normalizeShortGameId(catalogGameId);

@@ -245,15 +245,16 @@ public class MpayProxyServer {
                 qrcode.put("status", 2);
                 qrcode.put("uuid", uuid);
                 qrcode.put("valid", 1);
-                int srcClientType = armedChannel == ChannelType.APPLE ? 2 : 1;
+                String effectiveLoginChannel = config.effectiveLoginChannel();
+                int srcClientType = armedChannel.isOfficialIosChannel() ? 2 : 1;
                 JSONObject loginInfo = new JSONObject();
-                loginInfo.put("login_channel", armedChannel.loginChannel);
+                loginInfo.put("login_channel", effectiveLoginChannel);
                 loginInfo.put("src_client_type", srcClientType);
-                loginInfo.put("code", "bridge_" + armedChannel.loginChannel + "_" + uuid);
+                loginInfo.put("code", "bridge_" + effectiveLoginChannel + "_" + uuid);
                 JSONObject resp = new JSONObject();
                 resp.put("qrcode", qrcode);
                 resp.put("login_info", loginInfo);
-                ProxyLog.add("<< 拦截 qrcode/query -> status=2 (" + armedChannel.loginChannel
+                ProxyLog.add("<< 拦截 qrcode/query -> status=2 (" + effectiveLoginChannel
                         + ", src=" + srcClientType + ")");
                 writeJson(out, 200, resp.toString());
                 return;
@@ -271,8 +272,8 @@ public class MpayProxyServer {
                     writeJson(out, 500, "{\"code\":1001,\"reason\":\"channel_session_expired\"}");
                     return;
                 }
-                String userJson = armedChannel == ChannelType.APPLE
-                        ? buildAppleExchangeUserJson(session, armedCurrent.persistQrLogin)
+                String userJson = armedChannel.isOfficialIosChannel()
+                        ? buildOfficialIosExchangeUserJson(session, armedCurrent.persistQrLogin)
                         : buildChannelExchangeUserJson(session);
                 ProxyLog.add("<< 注入" + armedChannel.shortName + "凭据成功: ch="
                         + session.loginChannel + " (" + session.diag + ")");
@@ -361,7 +362,8 @@ public class MpayProxyServer {
         ProxyLog.add("[" + modeTag + "] " + method + " " + path + rewriteNote + " -> HTTP "
                 + up.statusCode + " (" + up.body.length + "B, " + dt + "ms)" + errHint);
 
-        boolean isIosTarget = mode == ProxyTargetMode.OFFICIAL_IOS || channel == ChannelType.APPLE;
+        boolean isIosTarget = mode == ProxyTargetMode.OFFICIAL_IOS
+                || (channel != null && channel.isOfficialIosChannel());
         if (up.statusCode == 200 && matchesConfigPath(path)) {
             String configCv = getQueryParam(query, "cv");
             if (configCv == null || configCv.isEmpty()) {
@@ -418,6 +420,14 @@ public class MpayProxyServer {
             int loginType = user.optInt("login_type", -1);
             if (!hasId && loginCh.isEmpty() && loginType < 0) return origBytes;
             if (!loginCh.isEmpty() && !loginCh.equals("netease") && !loginCh.equals("external_netease")) {
+                // 正版第三方渠道扫码：上游 exchange_token 会漏掉 login_type / realname_status / 昵称等字段，
+                // 仅补齐缺失字段，不覆盖任何已有渠道凭据（上游 v2.2.1）。
+                JSONObject existingPcExt = user.optJSONObject("pc_ext_info");
+                if (path.endsWith("/api/users/login/qrcode/exchange_token")
+                        && backfillThirdPartyQrUser(user, existingPcExt, loginType)) {
+                    ProxyLog.add("<< [扫码兼容] 已补齐第三方扫码字段: ch=" + loginCh);
+                    return root.toString().getBytes(StandardCharsets.UTF_8);
+                }
                 return origBytes;
             }
             JSONObject pcExt = user.optJSONObject("pc_ext_info");
@@ -440,18 +450,60 @@ public class MpayProxyServer {
         }
     }
 
-    /** Apple ID 渠道换票专用 user JSON（上游 v2.2.0 buildAppleExchangeUserJson）。 */
-    private String buildAppleExchangeUserJson(ChannelSession session, boolean persistAccount) throws Exception {
+    /** 补齐正版第三方渠道扫码 exchange_token 响应中缺失的字段（上游 v2.2.1 backfillThirdPartyQrUser）。 */
+    private static boolean backfillThirdPartyQrUser(JSONObject user, JSONObject pcExt, int loginType) {
+        boolean patched = false;
+        try {
+            if (loginType <= 0) {
+                user.put("login_type", 17);
+                patched = true;
+            }
+            String fallbackName = user.optString("nickname");
+            if (fallbackName.isEmpty()) fallbackName = user.optString("display_username");
+            if (fallbackName.isEmpty()) fallbackName = user.optString("client_username");
+            if (fallbackName.isEmpty()) fallbackName = user.optString("id");
+            if (user.optString("client_username").isEmpty() && !fallbackName.isEmpty()) {
+                user.put("client_username", fallbackName);
+                patched = true;
+            }
+            if (user.optString("display_username").isEmpty() && !fallbackName.isEmpty()) {
+                user.put("display_username", fallbackName);
+                patched = true;
+            }
+            if (user.optString("nickname").isEmpty() && !fallbackName.isEmpty()) {
+                user.put("nickname", fallbackName);
+                patched = true;
+            }
+            if (!user.has("need_mask")) { user.put("need_mask", false); patched = true; }
+            if (!user.has("realname_status")) { user.put("realname_status", 2); patched = true; }
+            if (!user.has("realname_verify_status")) { user.put("realname_verify_status", 2); patched = true; }
+            if (!user.has("need_aas")) { user.put("need_aas", false); patched = true; }
+            if (!user.has("mobile_bind_status")) { user.put("mobile_bind_status", 0); patched = true; }
+            if (!user.has("force_realname")) { user.put("force_realname", 0); patched = true; }
+            if (pcExt != null) {
+                String srcUdid = pcExt.optString("src_udid");
+                if (pcExt.optString("src_device_id").isEmpty() && !srcUdid.isEmpty()) {
+                    pcExt.put("src_device_id", srcUdid);
+                    patched = true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return patched;
+    }
+
+    /** 官方 iOS 渠道（Apple ID / iOS QQ）换票专用 user JSON（上游 v2.2.2 buildOfficialIosExchangeUserJson）。 */
+    private String buildOfficialIosExchangeUserJson(ChannelSession session, boolean persistAccount) throws Exception {
         JSONObject pcExt = new JSONObject();
         pcExt.put("src_client_type", 2);
         pcExt.put("is_remember", false);
         if (persistAccount) pcExt.put("is_from_ticket_login", true);
 
+        int loginType = session.channel == ChannelType.IOS_QQ ? 10 : 22;
         JSONObject user = new JSONObject();
         user.put("id", session.uid);
         user.put("token", session.session);
         user.put("login_channel", "netease");
-        user.put("login_type", 22);
+        user.put("login_type", loginType);
         user.put("client_username", session.nick);
         user.put("display_username", session.nick);
         user.put("nickname", session.nick);

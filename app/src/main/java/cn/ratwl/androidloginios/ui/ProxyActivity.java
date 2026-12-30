@@ -1035,7 +1035,7 @@ public class ProxyActivity extends Activity {
                                 showMessage("已启动代理并拉起游戏，回游戏即可登录/切换账号。",
                                         StatusTone.SUCCESS);
                             } else {
-                                showMessage("游戏已打开，但未通过深链拉起，本地代理可能不生效；请尝试把游戏更新到最新版本。",
+                                showMessage("游戏已打开，但未通过深链拉起，本地代理可能不生效；请查看日志「可能原因」，确认深链组件已启用或把游戏更新到最新版本。",
                                         StatusTone.WARNING);
                             }
                         }
@@ -1106,6 +1106,10 @@ public class ProxyActivity extends Activity {
         webBox.setVisibility(View.GONE);
         root.addView(webBox, UiKit.matchWrap());
 
+        final LinearLayout actionBox = UiKit.column(this);
+        actionBox.setVisibility(View.GONE);
+        root.addView(actionBox, UiKit.matchWrap());
+
         TextView close = UiKit.text(this, "关闭", 13f, p.primary, true);
         close.setGravity(Gravity.END);
         close.setPadding(0, UiKit.dp(this, 10), 0, 0);
@@ -1171,13 +1175,42 @@ public class ProxyActivity extends Activity {
                             if (start.tip != null && !start.tip.trim().isEmpty()) {
                                 tip.setText(start.tip);
                             }
+                            if (start.appAuthUrl != null && !start.appAuthUrl.trim().isEmpty()) {
+                                final String appAuthUrl = start.appAuthUrl.trim();
+                                String label = start.appAuthLabel == null || start.appAuthLabel.trim().isEmpty()
+                                        ? "拉起 QQ 一键授权" : start.appAuthLabel.trim();
+                                actionBox.setVisibility(View.VISIBLE);
+                                TextView appButton = UiKit.text(ProxyActivity.this, label, 13f, p.onPrimary, true);
+                                appButton.setGravity(Gravity.CENTER);
+                                appButton.setBackground(UiKit.solid(ProxyActivity.this,
+                                        0xFF12B7F5, 11f));
+                                appButton.setPadding(UiKit.dp(ProxyActivity.this, 10),
+                                        UiKit.dp(ProxyActivity.this, 9),
+                                        UiKit.dp(ProxyActivity.this, 10),
+                                        UiKit.dp(ProxyActivity.this, 9));
+                                appButton.setOnClickListener(v -> {
+                                    boolean launched = false;
+                                    try {
+                                        Intent launch = new Intent(Intent.ACTION_VIEW, Uri.parse(appAuthUrl));
+                                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                        startActivity(launch);
+                                        launched = true;
+                                    } catch (Throwable ignored) {}
+                                    if (launched) {
+                                        tip.setText("已拉起 QQ，请在 QQ 内确认登录后切回本页…");
+                                    } else {
+                                        tip.setText("未检测到手机 QQ，请扫码或点下方「网页登录」");
+                                        Toast.makeText(ProxyActivity.this, "未检测到手机 QQ",
+                                                Toast.LENGTH_SHORT).show();
+                                    }
+                                });
+                                actionBox.addView(appButton, UiKit.matchWrap());
+                            }
                             if (start.webUrl != null && !start.webUrl.trim().isEmpty()) {
+                                final String webUrl = start.webUrl.trim();
                                 webBox.setVisibility(View.VISIBLE);
-                                webBox.addView(UiKit.text(ProxyActivity.this,
-                                        "也可在本机网页授权（同一二维码）：",
-                                        11.5f, p.textDim, false));
                                 TextView webButton = UiKit.text(ProxyActivity.this,
-                                        "本机网页登录", 13f, p.onPrimary, true);
+                                        "网页登录", 13f, p.onPrimary, true);
                                 webButton.setGravity(Gravity.CENTER);
                                 webButton.setBackground(UiKit.solid(ProxyActivity.this, p.primary, 11f));
                                 webButton.setPadding(UiKit.dp(ProxyActivity.this, 10),
@@ -1187,19 +1220,22 @@ public class ProxyActivity extends Activity {
                                 webButton.setOnClickListener(v -> {
                                     webLoginChannel = channel;
                                     webLoginGameKey = gameKey;
-                                    // 保留 PENDING 会话：网页登录页会接着轮询同一张二维码。
+                                    // 仅华为/荣耀需要把二维码网页交给内置网页页轮询；
+                                    // 其他渠道走各自独立登录回调，避免正版渠道包被带回扫码页（上游 v2.2.2）。
+                                    String handoffUrl = (channel == ChannelType.HUAWEI
+                                            || channel == ChannelType.HONOR) ? webUrl : null;
                                     dismissQrDialog(false);
                                     try {
                                         startActivityForResult(ChannelWebLoginActivity.createIntent(
                                                 ProxyActivity.this, channel, pkg, detected,
-                                                start.webUrl), REQ_WEB_LOGIN);
+                                                handoffUrl), REQ_WEB_LOGIN);
                                     } catch (Throwable t) {
                                         showMessage("打开登录页失败：" + textOf(t), StatusTone.ERROR);
                                     }
                                 });
                                 webBox.addView(webButton, UiKit.matchWrap());
                             }
-                            startQrPolling(dialog, channel, config, gameKey, tip);
+                            startQrPolling(dialog, channel, config, gameKey, tip, actionBox);
                         }
                     });
                 } catch (Throwable t) {
@@ -1219,14 +1255,16 @@ public class ProxyActivity extends Activity {
 
     private void startQrPolling(final Dialog dialog, final ChannelType channel,
                                 final ChannelConfig config, final String gameKey,
-                                final TextView tip) {
+                                final TextView tip, final LinearLayout actionBox) {
         qrPolling = true;
+        final long pollIntervalMs = (channel == ChannelType.MYAPP
+                || channel == ChannelType.MYAPP_QQ || channel == ChannelType.IOS_QQ) ? 1200L : 1800L;
         new Thread(new Runnable() {
             @Override
             public void run() {
                 while (qrPolling && qrDialog == dialog && !isFinishing() && !isDestroyed()) {
                     try {
-                        Thread.sleep(1500L);
+                        Thread.sleep(pollIntervalMs);
                     } catch (InterruptedException e) {
                         break;
                     }
@@ -1254,18 +1292,64 @@ public class ProxyActivity extends Activity {
                         });
                         break;
                     }
-                    if (kind == QrPollResult.Kind.EXPIRED || kind == QrPollResult.Kind.ERROR) {
+                    if (kind == QrPollResult.Kind.EXPIRED || kind == QrPollResult.Kind.ERROR
+                            || kind == QrPollResult.Kind.NEED_GRANT) {
                         qrPolling = false;
                     }
+                    final String grantTip = poll.tip == null ? "" : poll.tip;
                     main.post(new Runnable() {
                         @Override
                         public void run() {
-                            if (qrDialog == dialog) {
-                                tip.setText(text);
+                            if (qrDialog != dialog) return;
+                            tip.setText(grantTip.isEmpty() ? text : (text + "\n" + grantTip));
+                            if (kind == QrPollResult.Kind.NEED_GRANT) {
+                                actionBox.removeAllViews();
+                                actionBox.setVisibility(View.VISIBLE);
+                                TextView grantButton = UiKit.text(ProxyActivity.this,
+                                        "确认授权并登录", 13f, p.onPrimary, true);
+                                grantButton.setGravity(Gravity.CENTER);
+                                grantButton.setBackground(UiKit.solid(ProxyActivity.this, p.primary, 11f));
+                                grantButton.setPadding(UiKit.dp(ProxyActivity.this, 10),
+                                        UiKit.dp(ProxyActivity.this, 9),
+                                        UiKit.dp(ProxyActivity.this, 10),
+                                        UiKit.dp(ProxyActivity.this, 9));
+                                grantButton.setOnClickListener(v -> {
+                                    grantButton.setText("正在授权并登录…");
+                                    grantButton.setEnabled(false);
+                                    new Thread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            QrPollResult res;
+                                            try {
+                                                res = ChannelSessionManager.confirmQrGrant(
+                                                        getApplicationContext(), gameKey, config);
+                                            } catch (Throwable err) {
+                                                res = QrPollResult.error(textOf(err));
+                                            }
+                                            final QrPollResult finalRes = res;
+                                            main.post(new Runnable() {
+                                                @Override
+                                                public void run() {
+                                                    if (isFinishing() || isDestroyed()) return;
+                                                    if (finalRes.kind == QrPollResult.Kind.SUCCESS) {
+                                                        onChannelLoginSucceeded(channel, finalRes.message);
+                                                        dismissQrDialog(false);
+                                                    } else {
+                                                        grantButton.setEnabled(true);
+                                                        grantButton.setText("确认授权并登录");
+                                                        tip.setText(finalRes.message);
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    }, "QrGrant").start();
+                                });
+                                actionBox.addView(grantButton, UiKit.matchWrap());
                             }
                         }
                     });
-                    if (kind == QrPollResult.Kind.EXPIRED || kind == QrPollResult.Kind.ERROR) {
+                    if (kind == QrPollResult.Kind.EXPIRED || kind == QrPollResult.Kind.ERROR
+                            || kind == QrPollResult.Kind.NEED_GRANT) {
                         break;
                     }
                 }

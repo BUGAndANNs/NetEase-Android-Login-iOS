@@ -94,10 +94,12 @@ public final class ChannelStore {
                 key = cred.optString("openid", "");
                 break;
             case UC:
-                key = cred.optString("accountId", "");
+                key = cred.optString("passportKey", "");
+                if (key.trim().isEmpty()) key = cred.optString("accountId", "");
                 if (key.trim().isEmpty()) key = cred.optString("sid", "");
                 break;
             case APPLE:
+            case IOS_QQ:
                 key = cred.optString("uid", "");
                 break;
             default:
@@ -299,8 +301,11 @@ public final class ChannelStore {
             case MYAPP_QQ:
                 return !cred.optString("openid").isEmpty() && !cred.optString("atk").isEmpty();
             case UC:
-                return !cred.optString("sid").isEmpty() || !cred.optString("refreshToken").isEmpty();
+                return !cred.optString("sid").isEmpty()
+                        || !cred.optString("refreshToken").isEmpty()
+                        || !cred.optString("serviceTicket").isEmpty();
             case APPLE:
+            case IOS_QQ:
                 return !cred.optString("uid").isEmpty() && !cred.optString("token").isEmpty();
             default:
                 return false;
@@ -357,6 +362,10 @@ public final class ChannelStore {
             case OPPO:
                 subs = parseSubAccounts(cred.optJSONArray("accounts"), "accountId", "label");
                 selectedSubId = cred.optString("chosenAccountId");
+                break;
+            case UC:
+                subs = parseSubAccounts(cred.optJSONArray("subAccounts"), "subOpenId", "nickName");
+                selectedSubId = cred.optString("accountId");
                 break;
             default:
                 subs = new ArrayList<>();

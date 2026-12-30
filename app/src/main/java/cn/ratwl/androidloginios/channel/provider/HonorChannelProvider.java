@@ -50,12 +50,35 @@ public final class HonorChannelProvider {
         final String qrCode;
         final String qrSiteId;
         Map<String, String> cookies;
+        final String stage;
+        final JSONObject grantCred;
+        final long grantAt;
 
         PendingHonor(String qrToken, String qrCode, String qrSiteId, Map<String, String> cookies) {
+            this(qrToken, qrCode, qrSiteId, cookies, "qr", null, 0L);
+        }
+
+        PendingHonor(String qrToken, String qrCode, String qrSiteId, Map<String, String> cookies,
+                     String stage, JSONObject grantCred, long grantAt) {
             this.qrToken = qrToken;
             this.qrCode = qrCode;
             this.qrSiteId = qrSiteId;
             this.cookies = cookies;
+            this.stage = stage;
+            this.grantCred = grantCred;
+            this.grantAt = grantAt;
+        }
+    }
+
+    private static final class OAuthCodeResult {
+        final String code;
+        final String error;
+        final String detail;
+
+        OAuthCodeResult(String code, String error, String detail) {
+            this.code = code;
+            this.error = error;
+            this.detail = detail;
         }
     }
 
@@ -179,9 +202,10 @@ public final class HonorChannelProvider {
         return new HonorGameSession(ut, ld.optString("displayName"));
     }
 
-    private static String exchangeOAuthCode(ChannelConfig config, JSONObject cred, JSONObject dev) throws Exception {
+    private static OAuthCodeResult exchangeOAuthCode(ChannelConfig config, JSONObject cred, JSONObject dev,
+                                                     boolean grantPermission) throws Exception {
         String st = cred.optString("serviceToken");
-        if (st.length() < 20) return "";
+        if (st.length() < 20) return new OAuthCodeResult("", "", "empty_st");
         String pkg = config.get("packageName");
         String appId = config.get("appId");
         String siteId = blankTo(cred.optString("siteId", "1"), "1");
@@ -198,6 +222,7 @@ public final class HonorChannelProvider {
                 "app_version", "",
                 "client_id", appId
         );
+        if (grantPermission) body.put("isPermissionGranted", "1");
         AccountPostResult post = accountPost(
                 siteId,
                 2,
@@ -210,11 +235,25 @@ public final class HonorChannelProvider {
                 mapOf("PKG", pkg, "APPID", appId, "UID", cred.optString("userId"))
         );
         HttpResp resp = post.resp;
-        try {
-            return new JSONObject(resp.body).optString("code");
-        } catch (Throwable t) {
-            return "";
-        }
+        JSONObject d = null;
+        try { d = new JSONObject(resp.body); } catch (Throwable ignored) {}
+        if (d == null) return new OAuthCodeResult("", "", "http=" + resp.statusCode);
+        String code = d.isNull("code") ? "" : d.optString("code", "").trim();
+        if (!code.isEmpty()) return new OAuthCodeResult(code, "", "");
+        String err = d.isNull("error") ? "" : d.optString("error", "").trim();
+        String subErr = d.isNull("sub_error") ? "" : d.optString("sub_error", "").trim();
+        String errDesc = d.isNull("error_description") ? "" : d.optString("error_description", "").trim();
+        if (errDesc.length() > 60) errDesc = errDesc.substring(0, 60);
+        StringBuilder parts = new StringBuilder();
+        if (!subErr.isEmpty()) parts.append("sub=").append(subErr).append(' ');
+        if (!err.isEmpty()) parts.append("err=").append(err).append(' ');
+        if (!errDesc.isEmpty()) parts.append(errDesc).append(' ');
+        if (parts.length() == 0) parts.append("http=").append(resp.statusCode);
+        return new OAuthCodeResult("", err, parts.toString().trim());
+    }
+
+    private static OAuthCodeResult exchangeOAuthCode(ChannelConfig config, JSONObject cred, JSONObject dev) throws Exception {
+        return exchangeOAuthCode(config, cred, dev, false);
     }
 
     private static HonorGameSession aggregateLogin(ChannelConfig config, String oauthCode, JSONObject dev) throws Exception {
@@ -316,12 +355,15 @@ public final class HonorChannelProvider {
         }
         PENDING.put(gameKey, new PendingHonor(qrToken, qrCode, qrSiteId, cookies));
         return new QrStartResult(content, null, content,
-                "请用荣耀手机扫码，或点击「本机网页登录」在浏览器完成授权");
+                "请使用手机扫码登录，或点下方「网页登录」");
     }
 
     public static QrPollResult pollQr(Context context, String gameKey, ChannelConfig config) throws Exception {
         PendingHonor p = PENDING.get(gameKey);
         if (p == null) return QrPollResult.expired("请先生成二维码");
+        if ("grant".equals(p.stage) || isBlank(p.qrToken)) {
+            return QrPollResult.needGrant("该账号尚未授权此游戏", "请确认未登错账号或选错渠道（如华为服）");
+        }
         JSONObject dev = ensureDevice(context, gameKey);
         AccountPostResult post = accountPost(
                 p.qrSiteId,
@@ -352,9 +394,9 @@ public final class HonorChannelProvider {
         String scanCode = scan.optString("code");
         if (!("0".equals(rc) && !isBlank(scanUserId) && !isBlank(scanCode))) {
             if ("103000202".equals(rc)) {
-                return QrPollResult.scanned("已扫码，请在荣耀设备上确认...");
+                return QrPollResult.scanned("已扫码，请在手机端确认…");
             } else {
-                return QrPollResult.pending("等待荣耀账号扫码/网页确认...");
+                return QrPollResult.pending("等待扫码或网页确认…");
             }
         }
 
@@ -403,15 +445,54 @@ public final class HonorChannelProvider {
         cred.put("userId", userId);
         cred.put("nick", nick);
         cred.put("updatedAt", System.currentTimeMillis());
-        String oauthCode = exchangeOAuthCode(config, cred, dev);
-        if (isBlank(oauthCode)) {
-            return QrPollResult.error("荣耀静默换授权码失败，请确认应用参数");
+        OAuthCodeResult oauthRes = exchangeOAuthCode(config, cred, dev);
+        if (isBlank(oauthRes.code)) {
+            if ("1301".equals(oauthRes.error)) {
+                PENDING.put(gameKey, new PendingHonor("", "", "1", null,
+                        "grant", cred, System.currentTimeMillis()));
+                return QrPollResult.needGrant("该账号尚未授权此游戏", "请确认未登错账号或选错渠道（如华为服）");
+            }
+            PENDING.remove(gameKey);
+            String suffix = isBlank(oauthRes.detail) ? "" : " (" + oauthRes.detail + ")";
+            return QrPollResult.error("荣耀获取游戏授权码失败" + suffix);
         }
-        HonorGameSession sessionData = aggregateLogin(config, oauthCode, dev);
+        HonorGameSession sessionData = aggregateLogin(config, oauthRes.code, dev);
         if (sessionData == null) {
+            PENDING.remove(gameKey);
             return QrPollResult.error("荣耀游戏中心登录失败");
         }
         cred.put("unionToken", sessionData.unionToken);
+        if (!isBlank(sessionData.displayName)) {
+            nick = sessionData.displayName;
+            cred.put("nick", nick);
+        }
+        ChannelStore.saveCredJson(context, gameKey, ChannelType.HONOR, cred);
+        PENDING.remove(gameKey);
+        return QrPollResult.success(nick);
+    }
+
+    public static QrPollResult confirmGrant(Context context, String gameKey, ChannelConfig config) throws Exception {
+        PendingHonor p = PENDING.get(gameKey);
+        JSONObject cred = p == null ? null : p.grantCred;
+        if (p == null || !"grant".equals(p.stage) || cred == null
+                || System.currentTimeMillis() - p.grantAt > 300_000L) {
+            PENDING.remove(gameKey);
+            return QrPollResult.expired("授权已过期，请重新扫码");
+        }
+        JSONObject dev = ensureDevice(context, gameKey);
+        OAuthCodeResult oauthRes = exchangeOAuthCode(config, cred, dev, true);
+        if (isBlank(oauthRes.code)) {
+            PENDING.remove(gameKey);
+            String suffix = isBlank(oauthRes.detail) ? "" : " (" + oauthRes.detail + ")";
+            return QrPollResult.error("荣耀授权失败" + suffix);
+        }
+        HonorGameSession sessionData = aggregateLogin(config, oauthRes.code, dev);
+        if (sessionData == null) {
+            PENDING.remove(gameKey);
+            return QrPollResult.error("荣耀游戏中心登录失败");
+        }
+        cred.put("unionToken", sessionData.unionToken);
+        String nick = cred.optString("nick");
         if (!isBlank(sessionData.displayName)) {
             nick = sessionData.displayName;
             cred.put("nick", nick);
@@ -444,8 +525,8 @@ public final class HonorChannelProvider {
         }
         if (refreshed == null && !isBlank(cred.optString("serviceToken"))) {
             try {
-                String code = exchangeOAuthCode(config, cred, dev);
-                refreshed = !isBlank(code) ? aggregateLogin(config, code, dev) : null;
+                OAuthCodeResult oauthRes = exchangeOAuthCode(config, cred, dev);
+                refreshed = !isBlank(oauthRes.code) ? aggregateLogin(config, oauthRes.code, dev) : null;
             } catch (Throwable t) {
                 refreshed = null;
             }

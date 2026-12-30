@@ -2,6 +2,7 @@ package cn.ratwl.androidloginios.channel.ui;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -21,6 +22,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -48,6 +50,7 @@ import cn.ratwl.androidloginios.channel.provider.AppleChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.M4399ChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.MyAppQqChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.OppoChannelProvider;
+import cn.ratwl.androidloginios.channel.provider.QQChannelProvider;
 import cn.ratwl.androidloginios.channel.provider.VivoChannelProvider;
 import cn.ratwl.androidloginios.proxy.ProxyLog;
 import cn.ratwl.androidloginios.ui.UiKit;
@@ -59,6 +62,7 @@ public final class ChannelWebLoginActivity extends Activity {
     public static final String EXTRA_PACKAGE_NAME = "extra_package_name";
     public static final String EXTRA_GAME_ID = "extra_game_id";
     public static final String EXTRA_QR_WEB_URL = "extra_qr_web_url";
+    public static final String EXTRA_FRESH_SESSION = "extra_fresh_session";
     public static final String EXTRA_NICK = "extra_nick";
 
     /** 对应上游 ProxyDebugFlags.ENABLE_DEBUG_SETTINGS（源码中的编译期常量 false）。 */
@@ -136,7 +140,25 @@ public final class ChannelWebLoginActivity extends Activity {
         root.addView(container, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
 
-        startLoading();
+        boolean freshSession = getIntent().getBooleanExtra(EXTRA_FRESH_SESSION, true);
+        if (freshSession) {
+            try { WebStorage.getInstance().deleteAllData(); } catch (Throwable ignored) {}
+            final CookieManager cm = CookieManager.getInstance();
+            cm.removeAllCookies(new android.webkit.ValueCallback<Boolean>() {
+                @Override
+                public void onReceiveValue(Boolean value) {
+                    cm.flush();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isFinishing() && !isDestroyed()) startLoading();
+                        }
+                    });
+                }
+            });
+        } else {
+            startLoading();
+        }
     }
 
     // ── 品牌头部（随渠道换色，替代旧的纯蓝条 + 系统灰按钮） ──────────────
@@ -152,6 +174,7 @@ public final class ChannelWebLoginActivity extends Activity {
             case OPPO: return "OPPO 欢太账号登录";
             case MYAPP: return "微信账号登录";
             case MYAPP_QQ: return "QQ 账号授权";
+            case IOS_QQ: return "iOS QQ 登录";
             case UC: return "九游账号登录";
             default: return channel.displayName + " 登录";
         }
@@ -168,6 +191,7 @@ public final class ChannelWebLoginActivity extends Activity {
             case OPPO: return 0xFF059669;
             case MYAPP: return 0xFF07C160;
             case MYAPP_QQ: return 0xFF0EA5E9;
+            case IOS_QQ: return 0xFF12B7F5;
             case UC: return 0xFFEA580C;
             default: return 0xFF1D4ED8;
         }
@@ -191,6 +215,7 @@ public final class ChannelWebLoginActivity extends Activity {
             case OPPO: return R.drawable.ic_brand_oppo;
             case MYAPP: return R.drawable.ic_brand_wechat;
             case MYAPP_QQ: return R.drawable.ic_brand_qq;
+            case IOS_QQ: return R.drawable.ic_brand_qq;
             case UC: return R.drawable.ic_brand_uc;
             default: return 0;
         }
@@ -372,7 +397,7 @@ public final class ChannelWebLoginActivity extends Activity {
                 if (url == null) return;
                 if (channel == ChannelType.VIVO && isVivoCallback(url)) {
                     completeVivo(url);
-                } else if (channel == ChannelType.MYAPP_QQ) {
+                } else if (channel == ChannelType.MYAPP_QQ || channel == ChannelType.IOS_QQ) {
                     handleNavigationUrl(url);
                 } else if (channel == ChannelType.APPLE) {
                     maybeInjectAppleMpayBridge(view, url);
@@ -432,6 +457,10 @@ public final class ChannelWebLoginActivity extends Activity {
             case MYAPP_QQ:
                 statusView.setText("请在下方完成 QQ 账号授权");
                 wv.loadUrl(MyAppQqChannelProvider.buildLoginUrl(config));
+                break;
+            case IOS_QQ:
+                statusView.setText("请在下方完成 iOS QQ 账号授权");
+                wv.loadUrl(QQChannelProvider.buildLoginUrl(config));
                 break;
             case APPLE:
                 statusView.setText("正在初始化 Apple ID 网页登录...");
@@ -836,6 +865,20 @@ public final class ChannelWebLoginActivity extends Activity {
                                 }
                             });
                             break;
+                        case NEED_GRANT:
+                            pollingActive.set(false);
+                            final String grantMsg = poll.message;
+                            final String grantTip = poll.tip;
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!isFinishing() && !isDestroyed()) {
+                                        statusView.setText(grantMsg);
+                                        showHonorGrantConfirmDialog(grantMsg, grantTip);
+                                    }
+                                }
+                            });
+                            break;
                         case SCANNED:
                             final String scannedMsg = poll.message;
                             runOnUiThread(new Runnable() {
@@ -852,6 +895,63 @@ public final class ChannelWebLoginActivity extends Activity {
                 }
             }
         }).start();
+    }
+
+    private void showHonorGrantConfirmDialog(final String message, final String tip) {
+        String body = isBlank(tip) ? message : (message + "\n" + tip);
+        new AlertDialog.Builder(this)
+                .setTitle("确认授权登录")
+                .setMessage(body)
+                .setCancelable(false)
+                .setNegativeButton("取消", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        ChannelSessionManager.cancelQr(gameKey, channel);
+                        finish();
+                    }
+                })
+                .setPositiveButton("确认授权并登录", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        statusView.setText("正在授权并登录…");
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                QrPollResult res;
+                                try {
+                                    res = ChannelSessionManager.confirmQrGrant(
+                                            ChannelWebLoginActivity.this, gameKey, config);
+                                } catch (Throwable err) {
+                                    res = QrPollResult.error(blankTo(err.getMessage(), "授权异常"));
+                                }
+                                final QrPollResult finalRes = res;
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isFinishing() || isDestroyed()) return;
+                                        switch (finalRes.kind) {
+                                            case SUCCESS:
+                                                if (handled.compareAndSet(false, true)) {
+                                                    finishWithSuccess(finalRes.message);
+                                                }
+                                                break;
+                                            case EXPIRED:
+                                            case ERROR:
+                                                statusView.setText(finalRes.message);
+                                                Toast.makeText(ChannelWebLoginActivity.this,
+                                                        finalRes.message, Toast.LENGTH_LONG).show();
+                                                break;
+                                            default:
+                                                statusView.setText("授权失败，请重试");
+                                                break;
+                                        }
+                                    }
+                                });
+                            }
+                        }).start();
+                    }
+                })
+                .show();
     }
 
     // ── 4399 / VIVO / MyApp QQ URL Navigation Interception ──────────────
@@ -888,6 +988,30 @@ public final class ChannelWebLoginActivity extends Activity {
                     if (!isBlank(at) && !isBlank(openid)) {
                         completeMyAppQqImplicit(at, openid, orEmpty(frag.get("pay_token")),
                                 toLongOrDefault(frag.get("expires_in"), 7200L));
+                        return true;
+                    }
+                }
+                if (url.startsWith("auth://")) {
+                    return true;
+                }
+                break;
+            case IOS_QQ:
+                Uri iosQqParsed = Uri.parse(url);
+                boolean isQqCallback = url.contains("tauth.qq.com")
+                        || ("imgcache.qq.com".equals(iosQqParsed.getHost())
+                            && "/open/connect/widget/mobile/login/proxy.htm".equals(iosQqParsed.getPath()));
+                if (isQqCallback) {
+                    String queryPart = substringAfter(url, '?', "");
+                    int hashIdx = queryPart.indexOf('#');
+                    if (hashIdx >= 0) queryPart = queryPart.substring(0, hashIdx);
+                    Map<String, String> queryMap = ChannelHttp.parseQuery(queryPart);
+                    Map<String, String> fragMap = ChannelHttp.parseQuery(orEmpty(iosQqParsed.getFragment()));
+                    String at = blankTo(orEmpty(fragMap.get("access_token")),
+                            orEmpty(queryMap.get("access_token")));
+                    String openid = blankTo(orEmpty(fragMap.get("openid")),
+                            orEmpty(queryMap.get("openid")));
+                    if (!isBlank(at)) {
+                        completeIosQqToken(at, openid);
                         return true;
                     }
                 }
@@ -1062,6 +1186,43 @@ public final class ChannelWebLoginActivity extends Activity {
         }).start();
     }
 
+    private void completeIosQqToken(final String accessToken, final String openid) {
+        if (!handled.compareAndSet(false, true)) return;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                statusView.setText("已捕获 iOS QQ 授权，正在登录网易 iOS 官服...");
+            }
+        });
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final String nick = QQChannelProvider.completeOAuthToken(
+                            ChannelWebLoginActivity.this, gameKey, config, accessToken, openid);
+                    ProxyLog.add("[iOS QQ] 登录成功: " + nick);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            finishWithSuccess(nick);
+                        }
+                    });
+                } catch (final Throwable err) {
+                    handled.set(false);
+                    ProxyLog.add("[iOS QQ] 登录失败: " + String.valueOf(err.getMessage()));
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            statusView.setText("登录失败: " + String.valueOf(err.getMessage()));
+                            Toast.makeText(ChannelWebLoginActivity.this,
+                                    blankTo(err.getMessage(), "登录失败"), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
     // ── Apple ID (NetEase MPay WebView JSBridge) ────────────────────────
 
     private static boolean isNetEaseMkeyUrl(String url) {
@@ -1209,11 +1370,17 @@ public final class ChannelWebLoginActivity extends Activity {
 
     public static Intent createIntent(Context context, ChannelType channel, String packageName,
                                       String detectedGameId, String qrWebUrl) {
+        return createIntent(context, channel, packageName, detectedGameId, qrWebUrl, true);
+    }
+
+    public static Intent createIntent(Context context, ChannelType channel, String packageName,
+                                      String detectedGameId, String qrWebUrl, boolean freshSession) {
         Intent intent = new Intent(context, ChannelWebLoginActivity.class);
         intent.putExtra(EXTRA_CHANNEL_ID, channel.id);
         intent.putExtra(EXTRA_PACKAGE_NAME, packageName);
         if (!isBlank(detectedGameId)) intent.putExtra(EXTRA_GAME_ID, detectedGameId);
         if (!isBlank(qrWebUrl)) intent.putExtra(EXTRA_QR_WEB_URL, qrWebUrl);
+        intent.putExtra(EXTRA_FRESH_SESSION, freshSession);
         return intent;
     }
 

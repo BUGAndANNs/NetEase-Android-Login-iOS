@@ -36,6 +36,35 @@ public final class ChannelHttp {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final char[] HEX_CHARS = "0123456789abcdef".toCharArray();
 
+    /** 记录一次 withIoRecorder 作用域内的 HTTP 响应与 IO 异常，用于凭证实网校验。 */
+    public static final class IoRecorder {
+        public int httpResponses;
+        public int ioErrors;
+        public String lastErrorMessage = "";
+    }
+
+    private static final ThreadLocal<IoRecorder> THREAD_IO_RECORDER = new ThreadLocal<>();
+
+    public static <T> T withIoRecorder(IoCall<T> call) {
+        IoRecorder prev = THREAD_IO_RECORDER.get();
+        IoRecorder recorder = new IoRecorder();
+        THREAD_IO_RECORDER.set(recorder);
+        try {
+            return call.run();
+        } finally {
+            if (prev == null) THREAD_IO_RECORDER.remove();
+            else THREAD_IO_RECORDER.set(prev);
+        }
+    }
+
+    public interface IoCall<T> {
+        T run();
+    }
+
+    public static IoRecorder currentIoRecorder() {
+        return THREAD_IO_RECORDER.get();
+    }
+
     public static final class HttpResp {
         public final int statusCode;
         public final String body;
@@ -72,11 +101,23 @@ public final class ChannelHttp {
 
     public static HttpRawResp requestRaw(String urlStr, String method, Map<String, String> headers,
                                          byte[] body, int connectTimeoutMs, int readTimeoutMs) throws IOException {
+        return requestRaw(urlStr, method, headers, body, connectTimeoutMs, readTimeoutMs, true);
+    }
+
+    public static HttpRawResp requestRaw(String urlStr, String method, Map<String, String> headers,
+                                         byte[] body, boolean followRedirects) throws IOException {
+        return requestRaw(urlStr, method, headers, body, 15000, 20000, followRedirects);
+    }
+
+    public static HttpRawResp requestRaw(String urlStr, String method, Map<String, String> headers,
+                                         byte[] body, int connectTimeoutMs, int readTimeoutMs,
+                                         boolean followRedirects) throws IOException {
+        IoRecorder recorder = THREAD_IO_RECORDER.get();
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
             conn.setConnectTimeout(connectTimeoutMs);
             conn.setReadTimeout(readTimeoutMs);
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(followRedirects);
             conn.setRequestMethod(method);
             for (Map.Entry<String, String> e : headers.entrySet()) {
                 conn.setRequestProperty(e.getKey(), e.getValue());
@@ -103,7 +144,14 @@ public final class ChannelHttp {
             for (Map.Entry<String, List<String>> e : conn.getHeaderFields().entrySet()) {
                 if (e.getKey() != null && e.getValue() != null) hdrs.put(e.getKey(), e.getValue());
             }
+            if (recorder != null) recorder.httpResponses++;
             return new HttpRawResp(code, bytes, hdrs);
+        } catch (IOException e) {
+            if (recorder != null) {
+                recorder.ioErrors++;
+                recorder.lastErrorMessage = e.getMessage() == null ? "" : e.getMessage();
+            }
+            throw e;
         } finally {
             conn.disconnect();
         }
@@ -119,43 +167,15 @@ public final class ChannelHttp {
 
     public static HttpResp request(String urlStr, String method, Map<String, String> headers,
                                    String body, int connectTimeoutMs, int readTimeoutMs) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        try {
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestMethod(method);
-            for (Map.Entry<String, String> e : headers.entrySet()) {
-                conn.setRequestProperty(e.getKey(), e.getValue());
+        byte[] bodyBytes = body == null ? null : body.getBytes(StandardCharsets.UTF_8);
+        HttpRawResp raw = requestRaw(urlStr, method, headers, bodyBytes, connectTimeoutMs, readTimeoutMs, true);
+        List<String> setCookies = new ArrayList<>();
+        for (Map.Entry<String, List<String>> e : raw.headers.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
+                setCookies.addAll(e.getValue());
             }
-            if (!hasHeader(headers, "Accept-Encoding")) {
-                conn.setRequestProperty("Accept-Encoding", "gzip");
-            }
-            if (body != null && ("POST".equals(method) || "PUT".equals(method))) {
-                conn.setDoOutput(true);
-                OutputStream os = conn.getOutputStream();
-                try { os.write(body.getBytes(StandardCharsets.UTF_8)); } finally { os.close(); }
-            }
-            int code = conn.getResponseCode();
-            InputStream rawStream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            String respBody;
-            if (rawStream != null) {
-                String enc = nullToEmpty(conn.getContentEncoding()).toLowerCase(Locale.US);
-                InputStream stream = enc.contains("gzip") ? new GZIPInputStream(rawStream) : rawStream;
-                respBody = new String(readAllBytes(stream), StandardCharsets.UTF_8);
-            } else {
-                respBody = "";
-            }
-            List<String> setCookies = new ArrayList<>();
-            for (Map.Entry<String, List<String>> e : conn.getHeaderFields().entrySet()) {
-                if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
-                    setCookies.addAll(e.getValue());
-                }
-            }
-            return new HttpResp(code, respBody, setCookies);
-        } finally {
-            conn.disconnect();
         }
+        return new HttpResp(raw.statusCode, new String(raw.bodyBytes, StandardCharsets.UTF_8), setCookies);
     }
 
     private static boolean hasHeader(Map<String, String> headers, String name) {
@@ -279,13 +299,18 @@ public final class ChannelHttp {
     }
 
     public static String parseXmlTag(String xml, String tag) {
-        String startTag = "<" + tag + ">";
-        String endTag = "</" + tag + ">";
-        int s = xml.indexOf(startTag);
-        if (s < 0) return "";
-        int e = xml.indexOf(endTag, s + startTag.length());
-        if (e < 0) return "";
-        return xml.substring(s + startTag.length(), e).trim();
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                "<" + java.util.regex.Pattern.quote(tag) + "(?:\\s[^>]*)?>([\\s\\S]*?)</"
+                        + java.util.regex.Pattern.quote(tag) + ">",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+        java.util.regex.Matcher m = p.matcher(xml);
+        if (!m.find()) return "";
+        return m.group(1).trim()
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&");
     }
 
     public static String escapeXml(String input) {
@@ -327,10 +352,34 @@ public final class ChannelHttp {
         return cipher.doFinal(cipherBytes);
     }
 
+    public static byte[] aes128CtrCrypt(byte[] input, byte[] key, byte[] iv) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/CTR/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
+        return cipher.doFinal(input);
+    }
+
+    public static String hmacSha1Base64(String key, String data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA1");
+            mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA1"));
+            return Base64.encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     public static byte[] rsaPkcs1v15Encrypt(byte[] data, String spkiBase64) throws Exception {
         byte[] der = Base64.decode(spkiBase64, Base64.DEFAULT);
         java.security.PublicKey pubKey = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der));
         Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, pubKey);
+        return cipher.doFinal(data);
+    }
+
+    public static byte[] rsaOaepSha1Encrypt(byte[] data, String spkiBase64) throws Exception {
+        byte[] der = Base64.decode(spkiBase64, Base64.DEFAULT);
+        java.security.PublicKey pubKey = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der));
+        Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-1AndMGF1Padding");
         cipher.init(Cipher.ENCRYPT_MODE, pubKey);
         return cipher.doFinal(data);
     }

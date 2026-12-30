@@ -4,12 +4,16 @@ import android.content.Context;
 
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelConfig;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelSession;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
+import cn.ratwl.androidloginios.channel.ChannelModels.ChannelVerifyResult;
+import cn.ratwl.androidloginios.channel.ChannelModels.QrPollResult;
+import cn.ratwl.androidloginios.channel.ChannelModels.QrStartResult;
 import cn.ratwl.androidloginios.channel.ChannelStore;
 import cn.ratwl.androidloginios.channel.net.ChannelHttp;
 
@@ -26,6 +30,73 @@ public final class MyAppQqChannelProvider {
         return "https://openmobile.qq.com/oauth2.0/m_authorize"
                 + "?client_id=" + ChannelHttp.quoteStrict(qqAppId) + "&scope=all"
                 + "&redirect_uri=auth://tauth.qq.com/&style=qr&response_type=code";
+    }
+
+    private static String qrSessionKey(String gameKey) { return "myapp_qq:" + gameKey; }
+
+    public static QrStartResult startQr(String gameKey, ChannelConfig config) throws Exception {
+        return QqPtQrAuthHelper.startQr(qrSessionKey(gameKey), config.get("offerId"),
+                "code", buildLoginUrl(config));
+    }
+
+    public static QrPollResult pollQr(Context context, String gameKey, ChannelConfig config) throws Exception {
+        QqPtQrAuthHelper.PollOutcome outcome = QqPtQrAuthHelper.pollQr(qrSessionKey(gameKey));
+        switch (outcome.kind) {
+            case "PENDING": return QrPollResult.pending("等待 QQ 授权确认…");
+            case "SCANNED": return QrPollResult.scanned("已扫码，请在 QQ 内确认登录…");
+            case "EXPIRED": return QrPollResult.expired(outcome.message);
+            case "ERROR": return QrPollResult.error(outcome.message);
+            case "AUTHORIZED": {
+                QqPtQrAuthHelper.OAuthFlowResult oauth = outcome.oauth;
+                String nick;
+                if ("CODE".equals(oauth.kind)) {
+                    nick = handleCodeCallback(context, gameKey, config,
+                            oauth.code, oauth.pf, oauth.pfKey);
+                } else {
+                    nick = handleImplicitCallback(context, gameKey, config,
+                            oauth.accessToken, oauth.openid, oauth.payToken, oauth.expiresIn);
+                }
+                return QrPollResult.success(blankTo(nick, outcome.callbackNick));
+            }
+            default: return QrPollResult.error("QQ 扫码状态异常");
+        }
+    }
+
+    public static void cancelQr(String gameKey) {
+        QqPtQrAuthHelper.cancelQr(qrSessionKey(gameKey));
+    }
+
+    public static ChannelVerifyResult verifySession(Context context, String gameKey, ChannelConfig config) {
+        JSONObject cred = ChannelStore.loadCredJson(context, gameKey, ChannelType.MYAPP_QQ);
+        if (cred == null) return ChannelVerifyResult.expired("未找到 QQ 登录凭据，请重新登录");
+        String openid = cred.optString("openid", "");
+        String atk = cred.optString("atk", "");
+        String qqAppId = config.get("offerId");
+        if (isBlank(openid) || isBlank(atk) || isBlank(qqAppId)) {
+            return ChannelVerifyResult.expired("QQ 登录凭据不完整，请重新登录");
+        }
+        try {
+            String url = "https://graph.qq.com/user/get_user_info"
+                    + "?access_token=" + ChannelHttp.quoteStrict(atk)
+                    + "&oauth_consumer_key=" + ChannelHttp.quoteStrict(qqAppId)
+                    + "&openid=" + ChannelHttp.quoteStrict(openid);
+            ChannelHttp.HttpResp resp = ChannelHttp.request(url, "GET");
+            JSONObject json = null;
+            try { json = new JSONObject(resp.body); } catch (Throwable ignored) {}
+            if (resp.statusCode >= 200 && resp.statusCode <= 299 && json != null && json.optInt("ret", -1) == 0) {
+                String nick = blankTo(json.optString("nickname", ""),
+                        blankTo(cred.optString("nick", ""), openid));
+                cred.put("nick", nick);
+                cred.put("updatedAt", System.currentTimeMillis());
+                ChannelStore.saveCredJson(context, gameKey, ChannelType.MYAPP_QQ, cred);
+                return ChannelVerifyResult.valid(nick);
+            }
+            return ChannelVerifyResult.expired("QQ 授权已过期或失效，请重新登录");
+        } catch (IOException e) {
+            return ChannelVerifyResult.networkError("网络连接异常，请检查网络后重试");
+        } catch (Exception e) {
+            return ChannelVerifyResult.expired("QQ 授权校验失败，请重新登录");
+        }
     }
 
     public static String handleCodeCallback(Context context, String gameKey, ChannelConfig config,

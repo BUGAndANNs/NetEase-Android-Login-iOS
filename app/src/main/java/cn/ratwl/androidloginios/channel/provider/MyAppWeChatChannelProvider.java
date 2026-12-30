@@ -162,7 +162,12 @@ public final class MyAppWeChatChannelProvider {
         pending.remove(gameKey);
     }
 
-    public static ChannelSession prepareSession(Context context, String gameKey, ChannelConfig config)  throws Exception {
+    public static ChannelSession prepareSession(Context context, String gameKey, ChannelConfig config) throws Exception {
+        return prepareSession(context, gameKey, config, false);
+    }
+
+    public static ChannelSession prepareSession(Context context, String gameKey, ChannelConfig config,
+                                                boolean forceRefresh) throws Exception {
         JSONObject cred = ChannelStore.loadCredJson(context, gameKey, ChannelType.MYAPP);
         if (cred == null) return null;
         String openid = cred.optString("openid");
@@ -173,7 +178,8 @@ public final class MyAppWeChatChannelProvider {
         long now = System.currentTimeMillis() / 1000L;
         boolean valid = cred.optLong("issuedAt", 0L) + cred.optLong("atkExpire", 7200L) > now + 120L;
         String diag = "cached";
-        if (!valid && isNotBlank(rtk)) {
+        if ((forceRefresh || !valid) && isNotBlank(rtk)) {
+            JSONObject d = null;
             try {
                 Map<String, String> params = new LinkedHashMap<>();
                 params.put("appid", config.get("wxAppId"));
@@ -182,7 +188,9 @@ public final class MyAppWeChatChannelProvider {
                 ChannelHttp.HttpResp resp = ChannelHttp.request(
                         "https://api.weixin.qq.com/sns/oauth2/refresh_token?" + ChannelHttp.encodeForm(params),
                         "GET", new LinkedHashMap<String, String>(), null, 15000, 20000);
-                JSONObject d = new JSONObject(resp.body);
+                d = new JSONObject(resp.body);
+            } catch (Throwable ignored) {}
+            if (d != null) {
                 if (isNotBlank(d.optString("access_token")) && isNotBlank(d.optString("refresh_token"))
                         && !d.has("errcode")) {
                     atk = d.optString("access_token");
@@ -197,8 +205,10 @@ public final class MyAppWeChatChannelProvider {
                     cred.put("updatedAt", System.currentTimeMillis());
                     ChannelStore.saveCredJson(context, gameKey, ChannelType.MYAPP, cred);
                     diag = "rt_ok";
+                } else if (d.has("errcode") && (forceRefresh || !valid)) {
+                    return null;
                 }
-            } catch (Throwable ignored) {}
+            }
         }
 
         JSONObject extraDataObj = new JSONObject();

@@ -116,7 +116,7 @@ public final class HuaweiChannelProvider {
         }
         PENDING.put(gameKey, new PendingHuawei(qrToken, data.optString("qrCode"), post.cookies));
         return new QrStartResult(content, null, content,
-                "请用华为手机扫码，或点击「本机网页登录」在浏览器完成授权");
+                "请使用手机扫码登录，或点下方「网页登录」");
     }
 
     public static QrPollResult pollQr(Context context, String gameKey) throws Exception {
@@ -142,7 +142,7 @@ public final class HuaweiChannelProvider {
                 String rc = blankTo(scan.optString("resultCode"), scan.optString("errorCode"));
                 ProxyLog.add("[DBG][华为] async HTTP " + resp.statusCode + " pending (rc=" + rc + ", keys=[" + keys + "])");
             }
-            return QrPollResult.pending("等待华为账号扫码/网页确认...");
+            return QrPollResult.pending("等待扫码或网页确认…");
         }
         if (ENABLE_DEBUG_SETTINGS) {
             ProxyLog.add("[DBG][华为] async 已拿到授权，开始 loginByQrCode (site="
@@ -203,10 +203,15 @@ public final class HuaweiChannelProvider {
 
     private static String ensureGameAccessToken(ChannelConfig config, JSONObject cred, JSONObject dev,
                                                 boolean needOpenId) throws Exception {
+        return ensureGameAccessToken(config, cred, dev, needOpenId, false);
+    }
+
+    private static String ensureGameAccessToken(ChannelConfig config, JSONObject cred, JSONObject dev,
+                                                boolean needOpenId, boolean forceRefresh) throws Exception {
         long now = System.currentTimeMillis() / 1000L;
         String existing = cred.optString("accessToken");
         long expiredTime = cred.optLong("expiredTime", 0L);
-        if (!isBlank(existing) && expiredTime > now + 60L
+        if (!forceRefresh && !isBlank(existing) && expiredTime > now + 60L
                 && (!needOpenId || !isBlank(cred.optString("openId")))) return existing;
         String st = cred.optString("serviceToken");
         if (st.length() < 20) return "";
@@ -244,13 +249,18 @@ public final class HuaweiChannelProvider {
     }
 
     public static ChannelSession prepareSession(Context context, String gameKey, ChannelConfig config) throws Exception {
+        return prepareSession(context, gameKey, config, false);
+    }
+
+    public static ChannelSession prepareSession(Context context, String gameKey, ChannelConfig config,
+                                                boolean forceRefresh) throws Exception {
         JSONObject cred = ChannelStore.loadCredJson(context, gameKey, ChannelType.HUAWEI);
         if (cred == null) return null;
         if (isBlank(cred.optString("serviceToken"))) return null;
         JSONObject dev = ensureDevice(context, gameKey);
 
         if (config.getBoolean("openidAuth")) {
-            String at = ensureGameAccessToken(config, cred, dev, true);
+            String at = ensureGameAccessToken(config, cred, dev, true, forceRefresh);
             ChannelStore.saveCredJson(context, gameKey, ChannelType.HUAWEI, cred);
             String openId = cred.optString("openId");
             if (isBlank(at) || isBlank(openId)) return null;
@@ -276,7 +286,7 @@ public final class HuaweiChannelProvider {
 
         JSONObject authData = null;
         for (int attempt = 0; attempt < 2; attempt++) {
-            String at = ensureGameAccessToken(config, cred, dev, false);
+            String at = ensureGameAccessToken(config, cred, dev, false, forceRefresh && attempt == 0);
             if (isBlank(at)) return null;
             String appId = config.get("appId");
             Map<String, String> bodyParams = new LinkedHashMap<>();

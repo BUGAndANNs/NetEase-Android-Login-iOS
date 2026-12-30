@@ -21,14 +21,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelConfig;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelSession;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
+import cn.ratwl.androidloginios.channel.ChannelModels.QrPollResult;
+import cn.ratwl.androidloginios.channel.ChannelModels.QrStartResult;
 import cn.ratwl.androidloginios.channel.ChannelStore;
 import cn.ratwl.androidloginios.channel.net.ChannelHttp;
 import cn.ratwl.androidloginios.channel.net.ChannelHttp.HttpRawResp;
+import cn.ratwl.androidloginios.channel.net.ChannelHttp.HttpResp;
 
 /** OPPO 渠道 Provider（上游 Kotlin OppoChannelProvider.kt 的 Java 移植）。 */
 public final class OppoChannelProvider {
@@ -60,6 +64,45 @@ public final class OppoChannelProvider {
     private static final String OPEN_ACCOUNT_BASE = "https://uc-client-cn.heytapmobi.com";
     private static final String AUTH_VERIFY_BASE = "https://client-uc.heytapmobi.com";
     private static final String GAMESDK_BASE = "https://isdk.heytapmobi.com";
+
+    private static final String ID_V1_BASE_URL = "https://id-cn.heytap.com";
+    private static final String ID_V1_SIGN_KEY = "4iAEb620alQ8s8c8ss8o0K8sS";
+    private static final String ID_V1_SIGN_SECRET = "80620774fE983aab1E8C564e3f213b62";
+    private static final String ID_V1_AC_APP_KEY = "CuGsbe6HdAe6vDBHFew2Di";
+    private static final String ID_V1_RSA_PUB_SPKI =
+            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDpgSW5VkZ6/xvh+wMXezrOokNd" +
+            "iupuvuMj4RVJy44byWDupl4H37z907A26RVdFzMeyLUQB4rsDIaXdxCODlljWW+/" +
+            "K96uF5MsDtOFUBw7VlOclIjcYTv/YDQEul8JoXoOuy1Yf3b5sbTpTuVTcl97tAuL" +
+            "J8PoGe2K7N3B1eUQqQIDAQAB";
+    private static final String ID_V1_SCENE_WEB = "7ZnczV5V9PmYBpMCKTiL";
+    private static final String ID_V1_SCENE_ANDROID_SDK = "99m1eE15MAUPz7pEtMUw";
+
+    private static final class PendingOppoQr {
+        final String deviceId;
+        final String traceId;
+        final String aesKey;
+        final String aesIv;
+        final String encKey;
+        final String encIv;
+        final String qid;
+
+        PendingOppoQr(String deviceId, String traceId, String aesKey, String aesIv,
+                      String encKey, String encIv, String qid) {
+            this.deviceId = deviceId;
+            this.traceId = traceId;
+            this.aesKey = aesKey;
+            this.aesIv = aesIv;
+            this.encKey = encKey;
+            this.encIv = encIv;
+            this.qid = qid;
+        }
+
+        PendingOppoQr withQid(String newQid) {
+            return new PendingOppoQr(deviceId, traceId, aesKey, aesIv, encKey, encIv, newQid);
+        }
+    }
+
+    private static final Map<String, PendingOppoQr> PENDING_QR = new ConcurrentHashMap<>();
 
     private static final String SIGN2_OAK = "a78b923440df20ce";
     private static final String SIGN2_SALT = "a31cfccd172003e00f5ac59c95387a3b";
@@ -708,6 +751,212 @@ public final class OppoChannelProvider {
             throw new IllegalStateException("OPPO GameSDK latest-role HTTP " + raw.statusCode);
         }
         return decodeLatestGameAccountsDto(raw.bodyBytes);
+    }
+
+    // ── QR Login (Identity V1 Envelope) ────────────────────────────────
+
+    private static PendingOppoQr createQrSessionCtx(String qid) throws Exception {
+        String aesKey = ChannelHttp.randomHex(16);
+        String aesIv = ChannelHttp.randomHex(16);
+        String encKey = Base64.encodeToString(
+                ChannelHttp.rsaOaepSha1Encrypt(aesKey.getBytes(StandardCharsets.UTF_8), ID_V1_RSA_PUB_SPKI),
+                Base64.NO_WRAP);
+        String encIv = Base64.encodeToString(
+                ChannelHttp.rsaOaepSha1Encrypt(aesIv.getBytes(StandardCharsets.UTF_8), ID_V1_RSA_PUB_SPKI),
+                Base64.NO_WRAP);
+        return new PendingOppoQr(
+                ChannelHttp.randomHex(32),
+                "LG_" + ChannelHttp.randomHex(32),
+                aesKey, aesIv, encKey, encIv, qid);
+    }
+
+    private static JSONObject identityV1Post(PendingOppoQr ctx, String path, JSONObject bodyObj,
+                                             Map<String, String> extraHeaders) throws Exception {
+        String plain = bodyObj.toString();
+        String reqTime = String.valueOf(System.currentTimeMillis());
+        String rb = ChannelHttp.md5Hex(plain);
+        String sigStr = "requestBody=" + rb + "&requestTime=" + reqTime + "&signAlgorithm=HMAC1_SK" + ID_V1_SIGN_KEY;
+        String sign = ChannelHttp.hmacSha1Base64(ID_V1_SIGN_SECRET, sigStr);
+        byte[] keyBytes = ctx.aesKey.getBytes(StandardCharsets.UTF_8);
+        byte[] ivBytes = ctx.aesIv.getBytes(StandardCharsets.UTF_8);
+        String encData = Base64.encodeToString(
+                ChannelHttp.aes128CtrCrypt(plain.getBytes(StandardCharsets.UTF_8), keyBytes, ivBytes),
+                Base64.NO_WRAP);
+        String payload = JSONObject.quote(ctx.encKey + "." + ctx.encIv + "." + encData);
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Content-Type", "application/json;charset=UTF-8");
+        headers.put("Accept", "application/json");
+        headers.put("X-Envelope-Version", "V1");
+        headers.put("X-Sign-Key", ID_V1_SIGN_KEY);
+        headers.put("X-Sign", sign);
+        headers.put("X-RequestTime", reqTime);
+        headers.put("X-App-AcAppKey", ID_V1_AC_APP_KEY);
+        headers.put("X-App-DeviceId", ctx.deviceId);
+        headers.put("X-App-FromHT", "true");
+        headers.put("X-App-OverseaClient", "false");
+        headers.put("X-App-TraceId", ctx.traceId);
+        headers.put("X-Biz-AppKey", BIZ_APP_KEY);
+        headers.put("X-Device-Brand", "OPPO");
+        headers.put("X-Device-ClientType", "WEB");
+        headers.put("X-Web-Client-Type", "pc");
+        headers.put("X-Timezone", "GMT+8");
+        headers.put("Accept-Language", "zh-CN");
+        if (extraHeaders != null) headers.putAll(extraHeaders);
+        HttpResp resp = ChannelHttp.request(ID_V1_BASE_URL + path, "POST", headers, payload, 15000, 20000);
+        String raw = resp.body.trim();
+        if (raw.isEmpty()) throw new IllegalStateException("OPPO 扫码接口空响应 HTTP " + resp.statusCode);
+        if (raw.startsWith("{")) return new JSONObject(raw);
+        byte[] decBytes = ChannelHttp.aes128CtrCrypt(Base64.decode(raw, Base64.DEFAULT), keyBytes, ivBytes);
+        return new JSONObject(new String(decBytes, StandardCharsets.UTF_8));
+    }
+
+    private static String extractV1Err(JSONObject res, String fallback) {
+        JSONObject err = res == null ? null : res.optJSONObject("error");
+        String msg = err == null ? "" : err.optString("message", "").trim();
+        if (msg.isEmpty()) msg = fallback;
+        String code = (res != null && res.has("code")) ? String.valueOf(res.optInt("code", -1)) : "";
+        return code.isEmpty() ? msg : (msg + " (code=" + code + ")");
+    }
+
+    public static QrStartResult startQr(String gameKey, ChannelConfig config) throws Exception {
+        if (config.get("packageName").trim().isEmpty()) {
+            throw new IllegalStateException("当前游戏缺少 OPPO 包名配置");
+        }
+        PendingOppoQr ctx = createQrSessionCtx("");
+        JSONObject res = identityV1Post(ctx, "/identity/v1/authn/scan-code/generate-qrcode",
+                new JSONObject().put("appId", "usercenter-web"), null);
+        JSONObject data = res.optJSONObject("data");
+        String qid = data == null ? "" : data.optString("qid", "").trim();
+        String qrcodeUrl = data == null ? "" : data.optString("qrcodeUrl", "").trim();
+        if (res.optInt("code", -1) != 200 || qid.isEmpty() || qrcodeUrl.isEmpty()) {
+            throw new IllegalStateException("OPPO 二维码获取失败：" + extractV1Err(res, "未知错误"));
+        }
+        String qrImgB64;
+        if (qrcodeUrl.toLowerCase().startsWith("http://") || qrcodeUrl.toLowerCase().startsWith("https://")) {
+            HttpRawResp imgResp = ChannelHttp.requestRaw(qrcodeUrl, "GET",
+                    new LinkedHashMap<String, String>(), null, 15000, 20000);
+            if (imgResp.statusCode < 200 || imgResp.statusCode > 299 || imgResp.bodyBytes.length == 0) {
+                throw new IllegalStateException("OPPO 二维码图片下载失败 (HTTP " + imgResp.statusCode + ")");
+            }
+            qrImgB64 = Base64.encodeToString(imgResp.bodyBytes, Base64.NO_WRAP);
+        } else {
+            qrImgB64 = qrcodeUrl;
+        }
+        PENDING_QR.put(gameKey, ctx.withQid(qid));
+        return new QrStartResult(null, qrImgB64, LOGIN_URL,
+                "请使用手机，进入“设置-账号”扫码登录，或点下方「网页登录」");
+    }
+
+    public static QrPollResult pollQr(Context context, String gameKey, ChannelConfig config) throws Exception {
+        PendingOppoQr p = PENDING_QR.get(gameKey);
+        if (p == null) return QrPollResult.expired("二维码会话已过期，请刷新二维码");
+        JSONObject stRes = identityV1Post(p, "/identity/v1/authn/scan-code/check-qrcode",
+                new JSONObject().put("qid", p.qid), null);
+        JSONObject stData = stRes.optJSONObject("data");
+        if (stRes.optInt("code", -1) != 200 || stData == null) {
+            return QrPollResult.error("OPPO 扫码状态查询失败：" + extractV1Err(stRes, "未知错误"));
+        }
+        String st = stData.optString("qrCodeStatus", "");
+        if ("INITIAL".equals(st)) return QrPollResult.pending("等待扫码确认…");
+        if ("SCANNED".equals(st)) return QrPollResult.scanned("已扫码，请在手机端确认登录…");
+        if ("EXPIRED".equals(st) || "INVALID".equals(st)
+                || "CANCELED_LOGIN".equals(st) || "CANCELED_AUTHORIZE".equals(st)) {
+            PENDING_QR.remove(gameKey);
+            return QrPollResult.expired(st.startsWith("CANCELED") ? "已取消扫码登录" : "二维码已过期，请重新生成");
+        }
+        if (!"CONFIRMED".equals(st)) return QrPollResult.pending("等待确认 (" + st + ")…");
+
+        Map<String, String> sdkHeaders = new LinkedHashMap<>();
+        sdkHeaders.put("X-Biz-AppId", APP_ID);
+        sdkHeaders.put("X-App-HostPackage", PKG_HOST);
+        sdkHeaders.put("X-Biz-Package", PKG_HOST);
+        sdkHeaders.put("X-Biz-Version", "2.1.27_efe796d_250819_outgoing_dom");
+        sdkHeaders.put("X-Sdk-Type", "open");
+        sdkHeaders.put("X-Sdk-Version", "2.2.2");
+        sdkHeaders.put("X-Protocol-Version", "3.0");
+        JSONObject xApp = new JSONObject();
+        xApp.put("appPackage", PKG_HOST);
+        xApp.put("hostPackage", PKG_HOST);
+        xApp.put("appVersion", APP_VERSION);
+        xApp.put("ucPackage", PKG_ACCOUNT_SDK);
+        xApp.put("fromHT", "true");
+        sdkHeaders.put("X-App", xApp.toString());
+
+        JSONObject checkRes = identityV1Post(p, "/identity/v1/authn/check",
+                new JSONObject()
+                        .put("accountId", p.qid)
+                        .put("sceneId", ID_V1_SCENE_WEB)
+                        .put("fromRegisterPage", false)
+                        .put("deviceToken", "{}"),
+                mapOf("X-Validation-Method", "scan"));
+        String processToken = checkRes.optInt("code", -1) == 200 && checkRes.optJSONObject("data") != null
+                ? checkRes.optJSONObject("data").optString("processToken", "") : "";
+        if (processToken.isEmpty()) {
+            Map<String, String> retryHeaders = new LinkedHashMap<>(sdkHeaders);
+            retryHeaders.put("X-Validation-Method", "scan");
+            JSONObject retryRes = identityV1Post(p, "/identity/v1/authn/check",
+                    new JSONObject()
+                            .put("accountId", p.qid)
+                            .put("sceneId", ID_V1_SCENE_ANDROID_SDK)
+                            .put("fromRegisterPage", false)
+                            .put("deviceToken", "{}"),
+                    retryHeaders);
+            String retryToken = retryRes.optInt("code", -1) == 200 && retryRes.optJSONObject("data") != null
+                    ? retryRes.optJSONObject("data").optString("processToken", "") : "";
+            if (!retryToken.isEmpty()) {
+                checkRes = retryRes;
+                processToken = retryToken;
+            } else {
+                PENDING_QR.remove(gameKey);
+                return QrPollResult.error("OPPO 扫码校验失败 [check]："
+                        + extractV1Err(checkRes, "无 processToken"));
+            }
+        }
+
+        JSONObject valRes = identityV1Post(p, "/identity/v1/authn/validate",
+                new JSONObject()
+                        .put("validateParam", new JSONObject())
+                        .put("processToken", processToken),
+                mapOf("X-Validation-Method", "scan"));
+        String ticket = valRes.optInt("code", -1) == 200 && valRes.optJSONObject("data") != null
+                ? valRes.optJSONObject("data").optString("ticket", "") : "";
+        if (ticket.isEmpty()) {
+            PENDING_QR.remove(gameKey);
+            return QrPollResult.error("OPPO 扫码确认失败 [validate]："
+                    + extractV1Err(valRes, "无 ticket"));
+        }
+
+        JSONObject loginRes = identityV1Post(p, "/identity/v1/authn/login",
+                new JSONObject()
+                        .put("packages", new JSONArray().put(PKG_HOST))
+                        .put("processToken", processToken)
+                        .put("ticket", ticket),
+                sdkHeaders);
+        JSONObject lr = loginRes.optInt("code", -1) == 200 ? loginRes.optJSONObject("data") : null;
+        if (lr == null) {
+            PENDING_QR.remove(gameKey);
+            return QrPollResult.error("OPPO 扫码换票失败 [login]："
+                    + extractV1Err(loginRes, "无数据"));
+        }
+        JSONObject accToken = lr.optJSONObject("accountToken");
+        if (accToken == null || isBlank(accToken.optString("idToken", ""))
+                || isBlank(lr.optString("ssoid", ""))) {
+            PENDING_QR.remove(gameKey);
+            return QrPollResult.error("OPPO 扫码返回字段异常");
+        }
+        String nick = completeWebLogin(context, gameKey, config, lr);
+        PENDING_QR.remove(gameKey);
+        return QrPollResult.success(nick);
+    }
+
+    public static void cancelQr(String gameKey) {
+        PENDING_QR.remove(gameKey);
+    }
+
+    private static Map<String, String> mapOf(String... kv) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < kv.length; i += 2) m.put(kv[i], kv[i + 1]);
+        return m;
     }
 
     // ── Public Lifecycle: Web Login -> Authorize -> Fetch Accounts ──────

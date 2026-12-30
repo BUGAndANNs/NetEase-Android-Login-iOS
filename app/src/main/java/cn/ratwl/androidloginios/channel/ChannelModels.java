@@ -19,15 +19,16 @@ public final class ChannelModels {
 
     public enum ChannelType {
         APPLE("apple", "netease", "Apple ID（iOS）", "Apple ID", "内置网页登录 Apple ID，游戏内扫码一步直进 iOS 官服，支持多账号切换", ChannelAuthKind.WEBVIEW),
+        IOS_QQ("ios_qq", "netease", "iOS QQ", "iOS QQ", "支持扫码、拉起 QQ 一键授权或网页登录，直进 iOS 官服，支持多账号切换", ChannelAuthKind.QR_WEB),
         M4399("4399com", "4399com", "4399 渠道服", "4399", "内置网页完成 4399 授权并自动续期", ChannelAuthKind.WEBVIEW),
         BILIBILI("bilibili_sdk", "bilibili_sdk", "B 站渠道服", "B站", "哔哩哔哩 App 扫码登录并自动续期", ChannelAuthKind.QR_TEXT),
-        HUAWEI("huawei", "huawei", "华为渠道服", "华为", "华为扫码或本机网页登录，实时签发登录凭据", ChannelAuthKind.QR_WEB),
-        HONOR("honor_sdk", "honor_sdk", "荣耀渠道服", "荣耀", "荣耀扫码或本机网页登录并自动续期", ChannelAuthKind.QR_WEB),
-        VIVO("nearme_vivo", "nearme_vivo", "VIVO 渠道服", "VIVO", "内置网页登录 VIVO 账号，支持小号切换", ChannelAuthKind.WEBVIEW),
-        OPPO("oppo", "oppo", "OPPO 渠道服", "OPPO", "内置网页登录 OPPO 欢太账号，支持角色小号切换", ChannelAuthKind.WEBVIEW),
+        HUAWEI("huawei", "huawei", "华为渠道服", "华为", "扫码或网页登录华为账号，实时签发登录凭据", ChannelAuthKind.QR_WEB),
+        HONOR("honor_sdk", "honor_sdk", "荣耀渠道服", "荣耀", "扫码或网页登录荣耀账号并自动续期", ChannelAuthKind.QR_WEB),
+        VIVO("nearme_vivo", "nearme_vivo", "VIVO 渠道服", "VIVO", "扫码或网页登录 VIVO 账号，支持小号切换", ChannelAuthKind.QR_WEB),
+        OPPO("oppo", "oppo", "OPPO 渠道服", "OPPO", "扫码或网页登录 OPPO 欢太账号，支持角色小号切换", ChannelAuthKind.QR_WEB),
         MYAPP("myapp", "myapp", "应用宝（微信）", "微信", "微信扫码登录应用宝渠道并自动续期", ChannelAuthKind.QR_IMAGE),
-        MYAPP_QQ("myapp_qq", "myapp", "应用宝（QQ）", "QQ", "内置网页完成 QQ 授权登录应用宝渠道", ChannelAuthKind.WEBVIEW),
-        UC("uc_platform", "uc_platform", "九游 / UC 渠道服", "九游", "手机号短信验证码登录，支持多账号选择与自动续期", ChannelAuthKind.SMS);
+        MYAPP_QQ("myapp_qq", "myapp", "应用宝（QQ）", "QQ", "支持扫码、拉起 QQ 一键授权或网页登录应用宝渠道", ChannelAuthKind.QR_WEB),
+        UC("uc_platform", "uc_platform", "九游 / UC 渠道服", "九游", "手机号短信验证码登录，支持小号切换与自动续期", ChannelAuthKind.SMS);
 
         public final String id;
         public final String loginChannel;
@@ -48,6 +49,10 @@ public final class ChannelModels {
 
         public String catalogKey() {
             return this == MYAPP_QQ ? "myapp" : id;
+        }
+
+        public boolean isOfficialIosChannel() {
+            return this == APPLE || this == IOS_QQ;
         }
 
         public static ChannelType fromId(String id) {
@@ -98,6 +103,11 @@ public final class ChannelModels {
             return def;
         }
 
+        public String effectiveLoginChannel() {
+            String override = get("login_channel");
+            return override.isEmpty() ? channel.loginChannel : override;
+        }
+
         public boolean isConfigured() {
             switch (channel) {
                 case M4399: return !get("gameKey").isEmpty() && !get("bid").isEmpty();
@@ -110,6 +120,7 @@ public final class ChannelModels {
                 case MYAPP_QQ: return !get("offerId").isEmpty();
                 case UC: return getInt("ucGameId") > 0;
                 case APPLE: return getBoolean("enabled", true) && !get("game_id").isEmpty();
+                case IOS_QQ: return getBoolean("enabled", true) && !get("qq_app_id").isEmpty() && !get("game_id").isEmpty();
                 default: return false;
             }
         }
@@ -132,6 +143,12 @@ public final class ChannelModels {
                     list.add(new Pair("enabled", "是否启用 (true / false)"));
                     list.add(new Pair("game_id", "网易 Game ID (如 ma75 / h55)"));
                     list.add(new Pair("jf_game_id", "短 Game ID (可选)"));
+                    break;
+                case IOS_QQ:
+                    list.add(new Pair("qq_app_id", "iOS QQ AppID (如 1106654694)"));
+                    list.add(new Pair("game_id", "网易 Game ID (如 aecfscj3iyaaaajx-g-g78)"));
+                    list.add(new Pair("jf_game_id", "短 Game ID (可选)"));
+                    list.add(new Pair("enabled", "是否启用 (true / false)"));
                     break;
                 case M4399:
                     list.add(new Pair("gameKey", "Game Key (如 114816)"));
@@ -193,7 +210,7 @@ public final class ChannelModels {
                 case OPPO: return "6070105";
                 case MYAPP: case MYAPP_QQ: return "2.2.2";
                 case UC: return "9.7.12.0";
-                case APPLE: return "5.19.2";
+                case APPLE: case IOS_QQ: return "5.19.2";
                 default: return "";
             }
         }
@@ -370,32 +387,61 @@ public final class ChannelModels {
         public final String qrText;
         public final String qrImageBase64;
         public final String webUrl;
+        public final String appAuthUrl;
+        public final String appAuthLabel;
         public final String tip;
 
         public QrStartResult(String qrText, String qrImageBase64, String webUrl, String tip) {
+            this(qrText, qrImageBase64, webUrl, "", "", tip);
+        }
+
+        public QrStartResult(String qrText, String qrImageBase64, String webUrl,
+                             String appAuthUrl, String appAuthLabel, String tip) {
             this.qrText = qrText;
             this.qrImageBase64 = qrImageBase64;
             this.webUrl = webUrl;
+            this.appAuthUrl = appAuthUrl;
+            this.appAuthLabel = appAuthLabel;
             this.tip = tip;
         }
     }
 
     /** 二维码轮询结果（sealed interface → 静态工厂 + kind）。 */
     public static final class QrPollResult {
-        public enum Kind { PENDING, SCANNED, SUCCESS, EXPIRED, ERROR }
+        public enum Kind { PENDING, SCANNED, NEED_GRANT, SUCCESS, EXPIRED, ERROR }
         public final Kind kind;
         public final String message;
+        public final String tip;
 
-        private QrPollResult(Kind kind, String message) {
+        private QrPollResult(Kind kind, String message, String tip) {
             this.kind = kind;
             this.message = message;
+            this.tip = tip;
         }
-        public static QrPollResult pending(String m) { return new QrPollResult(Kind.PENDING, m); }
-        public static QrPollResult scanned(String m) { return new QrPollResult(Kind.SCANNED, m); }
-        public static QrPollResult success(String m) { return new QrPollResult(Kind.SUCCESS, m); }
-        public static QrPollResult expired(String m) { return new QrPollResult(Kind.EXPIRED, m); }
-        public static QrPollResult error(String m) { return new QrPollResult(Kind.ERROR, m); }
+        public static QrPollResult pending(String m) { return new QrPollResult(Kind.PENDING, m, ""); }
+        public static QrPollResult scanned(String m) { return new QrPollResult(Kind.SCANNED, m, ""); }
+        public static QrPollResult needGrant(String m, String tip) { return new QrPollResult(Kind.NEED_GRANT, m, tip); }
+        public static QrPollResult success(String m) { return new QrPollResult(Kind.SUCCESS, m, ""); }
+        public static QrPollResult expired(String m) { return new QrPollResult(Kind.EXPIRED, m, ""); }
+        public static QrPollResult error(String m) { return new QrPollResult(Kind.ERROR, m, ""); }
         public boolean isSuccess() { return kind == Kind.SUCCESS; }
+    }
+
+    /** 渠道凭证实网检测结果（上游 ChannelVerifyResult）。 */
+    public static final class ChannelVerifyResult {
+        public enum Kind { VALID, EXPIRED, NETWORK_ERROR }
+        public final Kind kind;
+        public final String message;
+        public final String nick;
+
+        private ChannelVerifyResult(Kind kind, String message, String nick) {
+            this.kind = kind;
+            this.message = message;
+            this.nick = nick;
+        }
+        public static ChannelVerifyResult valid(String nick) { return new ChannelVerifyResult(Kind.VALID, "", nick); }
+        public static ChannelVerifyResult expired(String message) { return new ChannelVerifyResult(Kind.EXPIRED, message, ""); }
+        public static ChannelVerifyResult networkError(String message) { return new ChannelVerifyResult(Kind.NETWORK_ERROR, message, ""); }
     }
 
     /** UC 登录结果。 */
