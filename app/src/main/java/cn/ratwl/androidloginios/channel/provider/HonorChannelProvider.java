@@ -4,6 +4,7 @@ import android.content.Context;
 
 import org.json.JSONObject;
 
+import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -53,20 +54,37 @@ public final class HonorChannelProvider {
         final String stage;
         final JSONObject grantCred;
         final long grantAt;
+        final boolean done;
+        final String nick;
+        final long completedAt;
 
         PendingHonor(String qrToken, String qrCode, String qrSiteId, Map<String, String> cookies) {
-            this(qrToken, qrCode, qrSiteId, cookies, "qr", null, 0L);
+            this(qrToken, qrCode, qrSiteId, cookies, "qr", null, 0L, false, "", 0L);
         }
 
         PendingHonor(String qrToken, String qrCode, String qrSiteId, Map<String, String> cookies,
                      String stage, JSONObject grantCred, long grantAt) {
-            this.qrToken = qrToken;
-            this.qrCode = qrCode;
-            this.qrSiteId = qrSiteId;
+            this(qrToken, qrCode, qrSiteId, cookies, stage, grantCred, grantAt, false, "", 0L);
+        }
+
+        PendingHonor(String qrToken, String qrCode, String qrSiteId, Map<String, String> cookies,
+                     String stage, JSONObject grantCred, long grantAt,
+                     boolean done, String nick, long completedAt) {
+            this.qrToken = qrToken == null ? "" : qrToken;
+            this.qrCode = qrCode == null ? "" : qrCode;
+            this.qrSiteId = qrSiteId == null ? "" : qrSiteId;
             this.cookies = cookies;
-            this.stage = stage;
+            this.stage = stage == null ? "qr" : stage;
             this.grantCred = grantCred;
             this.grantAt = grantAt;
+            this.done = done;
+            this.nick = nick == null ? "" : nick;
+            this.completedAt = completedAt;
+        }
+
+        static PendingHonor completed(String nick) {
+            return new PendingHonor("", "", "1", new LinkedHashMap<String, String>(),
+                    "qr", null, 0L, true, nick, System.currentTimeMillis());
         }
     }
 
@@ -137,7 +155,7 @@ public final class HonorChannelProvider {
                                                  String contentType, JSONObject dev,
                                                  Map<String, String> jar) throws Exception {
         return accountPost(site, svcIdx, path, body, contentType, dev, jar,
-                Collections.<String, String>emptyMap(), null);
+                Collections.<String, String>emptyMap(), null, 20000);
     }
 
     private static AccountPostResult accountPost(String site, int svcIdx, String path, String body,
@@ -145,6 +163,15 @@ public final class HonorChannelProvider {
                                                  Map<String, String> jar,
                                                  Map<String, String> extraQuery,
                                                  Map<String, String> gameHeaders) throws Exception {
+        return accountPost(site, svcIdx, path, body, contentType, dev, jar, extraQuery, gameHeaders, 20000);
+    }
+
+    private static AccountPostResult accountPost(String site, int svcIdx, String path, String body,
+                                                 String contentType, JSONObject dev,
+                                                 Map<String, String> jar,
+                                                 Map<String, String> extraQuery,
+                                                 Map<String, String> gameHeaders,
+                                                 int readTimeoutMs) throws Exception {
         List<String> hosts = SITES.get(site);
         if (hosts == null) hosts = SITES.get("1");
         Map<String, String> query = new LinkedHashMap<>();
@@ -153,7 +180,7 @@ public final class HonorChannelProvider {
         query.put("blackScreen", "0");
         query.put("appBrand", "HONOR");
         query.put("ctrID", ctrId());
-        query.putAll(extraQuery);
+        if (extraQuery != null) query.putAll(extraQuery);
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", contentType);
         headers.put("x-apk-version", ACCOUNT_VER);
@@ -167,7 +194,7 @@ public final class HonorChannelProvider {
         String ck = ChannelHttp.serializeCookies(jar);
         if (!isBlank(ck)) headers.put("Cookie", ck);
         String url = "https://" + hosts.get(svcIdx) + path + "?" + ChannelHttp.encodeForm(query);
-        HttpResp resp = ChannelHttp.request(url, "POST", headers, body, 15000, 20000);
+        HttpResp resp = ChannelHttp.request(url, "POST", headers, body, 15000, readTimeoutMs);
         return new AccountPostResult(resp, ChannelHttp.mergeSetCookies(jar, resp.setCookies));
     }
 
@@ -361,19 +388,37 @@ public final class HonorChannelProvider {
     public static QrPollResult pollQr(Context context, String gameKey, ChannelConfig config) throws Exception {
         PendingHonor p = PENDING.get(gameKey);
         if (p == null) return QrPollResult.expired("请先生成二维码");
-        if ("grant".equals(p.stage) || isBlank(p.qrToken)) {
-            return QrPollResult.needGrant("该账号尚未授权此游戏", "请确认未登错账号或选错渠道（如华为服）");
+        if (p.done && System.currentTimeMillis() - p.completedAt < 60000L) {
+            return QrPollResult.success(p.nick);
+        }
+        if ("grant".equals(p.stage)) {
+            if (System.currentTimeMillis() - p.grantAt < 300000L) {
+                return QrPollResult.needGrant("该账号尚未授权此游戏", "请确认未登错账号或选错渠道（如华为服）");
+            }
+            PENDING.remove(gameKey);
+            return QrPollResult.expired("授权已过期，请重新扫码");
+        }
+        if (isBlank(p.qrToken)) {
+            PENDING.remove(gameKey);
+            return QrPollResult.expired("请先生成二维码");
         }
         JSONObject dev = ensureDevice(context, gameKey);
-        AccountPostResult post = accountPost(
-                p.qrSiteId,
-                0,
-                "/DimensionalCode/async",
-                ChannelHttp.encodeForm(mapOf("qrToken", p.qrToken)),
-                "application/x-www-form-urlencoded; charset=UTF-8",
-                dev,
-                p.cookies
-        );
+        AccountPostResult post;
+        try {
+            post = accountPost(
+                    p.qrSiteId,
+                    0,
+                    "/DimensionalCode/async",
+                    ChannelHttp.encodeForm(mapOf("qrToken", p.qrToken)),
+                    "application/x-www-form-urlencoded; charset=UTF-8",
+                    dev,
+                    p.cookies,
+                    Collections.<String, String>emptyMap(),
+                    null,
+                    25000);
+        } catch (SocketTimeoutException timeout) {
+            return QrPollResult.pending("等待扫码或网页确认…");
+        }
         HttpResp resp = post.resp;
         p.cookies = post.cookies;
         JSONObject scan;
@@ -467,7 +512,7 @@ public final class HonorChannelProvider {
             cred.put("nick", nick);
         }
         ChannelStore.saveCredJson(context, gameKey, ChannelType.HONOR, cred);
-        PENDING.remove(gameKey);
+        PENDING.put(gameKey, PendingHonor.completed(nick));
         return QrPollResult.success(nick);
     }
 
@@ -498,7 +543,7 @@ public final class HonorChannelProvider {
             cred.put("nick", nick);
         }
         ChannelStore.saveCredJson(context, gameKey, ChannelType.HONOR, cred);
-        PENDING.remove(gameKey);
+        PENDING.put(gameKey, PendingHonor.completed(nick));
         return QrPollResult.success(nick);
     }
 

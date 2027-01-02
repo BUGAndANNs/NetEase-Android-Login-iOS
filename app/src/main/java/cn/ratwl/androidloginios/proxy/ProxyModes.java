@@ -1,16 +1,22 @@
 package cn.ratwl.androidloginios.proxy;
 
+import java.util.Collections;
+import java.util.List;
+
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
+import cn.ratwl.androidloginios.channel.ChannelModels.SavedQrChannelAccount;
 
 /** 代理目标模式与运行时状态（上游 Kotlin MpayProxyConfig.kt 的 Java 移植）。 */
 public final class ProxyModes {
 
     private ProxyModes() {}
 
-    /** 代理目标模式：官服 iOS / 官服安卓 / 第三方渠道。 */
+    /** 代理目标模式：官服 iOS / 官服安卓 / 第三方渠道 / 扫码缓存账号。 */
     public static abstract class ProxyTargetMode {
         public abstract String id();
         public abstract String displayName();
+
+        public static final String SAVED_QR_PREFIX = "qr:";
 
         public static final ProxyTargetMode OFFICIAL_IOS = new ProxyTargetMode() {
             @Override public String id() { return "ios"; }
@@ -29,14 +35,44 @@ public final class ProxyModes {
             @Override public String displayName() { return channelType.displayName; }
         }
 
+        /** 游戏内扫码缓存的第三方渠道账号，直接秒登。 */
+        public static final class SavedQr extends ProxyTargetMode {
+            public final String recordId;
+            public final String loginChannel;
+            public final String label;
+            public SavedQr(String recordId, String loginChannel, String label) {
+                this.recordId = recordId;
+                this.loginChannel = loginChannel;
+                this.label = label == null ? "" : label;
+            }
+            @Override public String id() { return SAVED_QR_PREFIX + recordId; }
+            @Override public String displayName() { return label; }
+        }
+
         public static ProxyTargetMode fromId(String id) {
+            return fromId(id, Collections.<SavedQrChannelAccount>emptyList());
+        }
+
+        public static ProxyTargetMode fromId(String id, List<SavedQrChannelAccount> savedQrAccounts) {
             if (id == null || id.isEmpty() || "official".equals(id)) return OFFICIAL_ANDROID;
             if ("ios".equals(id)) return OFFICIAL_IOS;
+            if (id.startsWith(SAVED_QR_PREFIX)) {
+                String recId = id.substring(SAVED_QR_PREFIX.length());
+                if (savedQrAccounts != null) {
+                    for (SavedQrChannelAccount acct : savedQrAccounts) {
+                        if (recId.equals(acct.id)) {
+                            return new SavedQr(acct.id, acct.loginChannel, acct.displayLabel);
+                        }
+                    }
+                }
+                return OFFICIAL_ANDROID;
+            }
             ChannelType c = ChannelType.fromId(id);
             return c != null ? new Channel(c) : OFFICIAL_ANDROID;
         }
 
         public boolean isChannel() { return this instanceof Channel; }
+        public boolean isSavedQr() { return this instanceof SavedQr; }
     }
 
     public static final class ActiveProxyTarget {

@@ -76,6 +76,9 @@ public final class OppoChannelProvider {
             "J8PoGe2K7N3B1eUQqQIDAQAB";
     private static final String ID_V1_SCENE_WEB = "7ZnczV5V9PmYBpMCKTiL";
     private static final String ID_V1_SCENE_ANDROID_SDK = "99m1eE15MAUPz7pEtMUw";
+    private static final String ID_V1_CAPTCHA_APP_ID = "4060aaa7cc8011b8664cb83cf655c3c0";
+    private static final String ID_V1_CAPTCHA_DOMAIN = "https://captcha-sec.heytapmobi.com";
+    private static final String ID_V1_VERIFY_ORIGIN = "https://id.heytap.com";
 
     private static final class PendingOppoQr {
         final String deviceId;
@@ -84,7 +87,11 @@ public final class OppoChannelProvider {
         final String aesIv;
         final String encKey;
         final String encIv;
-        final String qid;
+        String qid;
+        boolean confirmed;
+        String processToken = "";
+        String sceneId = "";
+        boolean usedSdkHeaders;
 
         PendingOppoQr(String deviceId, String traceId, String aesKey, String aesIv,
                       String encKey, String encIv, String qid) {
@@ -95,10 +102,6 @@ public final class OppoChannelProvider {
             this.encKey = encKey;
             this.encIv = encIv;
             this.qid = qid;
-        }
-
-        PendingOppoQr withQid(String newQid) {
-            return new PendingOppoQr(deviceId, traceId, aesKey, aesIv, encKey, encIv, newQid);
         }
     }
 
@@ -755,7 +758,7 @@ public final class OppoChannelProvider {
 
     // ── QR Login (Identity V1 Envelope) ────────────────────────────────
 
-    private static PendingOppoQr createQrSessionCtx(String qid) throws Exception {
+    private static PendingOppoQr createQrSessionCtx(String deviceId, String qid) throws Exception {
         String aesKey = ChannelHttp.randomHex(16);
         String aesIv = ChannelHttp.randomHex(16);
         String encKey = Base64.encodeToString(
@@ -765,7 +768,7 @@ public final class OppoChannelProvider {
                 ChannelHttp.rsaOaepSha1Encrypt(aesIv.getBytes(StandardCharsets.UTF_8), ID_V1_RSA_PUB_SPKI),
                 Base64.NO_WRAP);
         return new PendingOppoQr(
-                ChannelHttp.randomHex(32),
+                isBlank(deviceId) ? ChannelHttp.randomHex(32) : deviceId,
                 "LG_" + ChannelHttp.randomHex(32),
                 aesKey, aesIv, encKey, encIv, qid);
     }
@@ -818,11 +821,46 @@ public final class OppoChannelProvider {
         return code.isEmpty() ? msg : (msg + " (code=" + code + ")");
     }
 
-    public static QrStartResult startQr(String gameKey, ChannelConfig config) throws Exception {
+    private static JSONObject buildCheckBody(PendingOppoQr p, String sceneId, String cap) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("accountId", p.qid);
+        body.put("sceneId", sceneId);
+        body.put("fromRegisterPage", false);
+        body.put("deviceToken", "{}");
+        if (!cap.isEmpty()) {
+            body.put("captchaCode", cap);
+            body.put("captchaAppId", ID_V1_CAPTCHA_APP_ID);
+        }
+        return body;
+    }
+
+    private static QrPollResult needCaptchaResult(PendingOppoQr p, String cap) {
+        p.confirmed = true;
+        return QrPollResult.needCaptcha(
+                ID_V1_CAPTCHA_DOMAIN,
+                ID_V1_CAPTCHA_APP_ID,
+                cap.isEmpty() ? "OPPO 触发安全校验，请完成下方滑块验证" : "滑块校验未通过，请重试",
+                "验证通过后将自动登录，无需重新扫码");
+    }
+
+    private static String jsonKeysCsv(JSONObject obj) {
+        StringBuilder sb = new StringBuilder();
+        if (obj != null) {
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(keys.next());
+            }
+        }
+        return sb.toString();
+    }
+
+    public static QrStartResult startQr(Context context, String gameKey, ChannelConfig config) throws Exception {
         if (config.get("packageName").trim().isEmpty()) {
             throw new IllegalStateException("当前游戏缺少 OPPO 包名配置");
         }
-        PendingOppoQr ctx = createQrSessionCtx("");
+        OppoDeviceState dev = ensureDevice(context, gameKey);
+        PendingOppoQr ctx = createQrSessionCtx(dev.guidUuid, "");
         JSONObject res = identityV1Post(ctx, "/identity/v1/authn/scan-code/generate-qrcode",
                 new JSONObject().put("appId", "usercenter-web"), null);
         JSONObject data = res.optJSONObject("data");
@@ -842,29 +880,17 @@ public final class OppoChannelProvider {
         } else {
             qrImgB64 = qrcodeUrl;
         }
-        PENDING_QR.put(gameKey, ctx.withQid(qid));
+        ctx.qid = qid;
+        PENDING_QR.put(gameKey, ctx);
         return new QrStartResult(null, qrImgB64, LOGIN_URL,
                 "请使用手机，进入“设置-账号”扫码登录，或点下方「网页登录」");
     }
 
-    public static QrPollResult pollQr(Context context, String gameKey, ChannelConfig config) throws Exception {
+    public static QrPollResult pollQr(Context context, String gameKey, ChannelConfig config,
+                                      String captchaCode, String verifyTicket, String verifyProcessToken)
+            throws Exception {
         PendingOppoQr p = PENDING_QR.get(gameKey);
         if (p == null) return QrPollResult.expired("二维码会话已过期，请刷新二维码");
-        JSONObject stRes = identityV1Post(p, "/identity/v1/authn/scan-code/check-qrcode",
-                new JSONObject().put("qid", p.qid), null);
-        JSONObject stData = stRes.optJSONObject("data");
-        if (stRes.optInt("code", -1) != 200 || stData == null) {
-            return QrPollResult.error("OPPO 扫码状态查询失败：" + extractV1Err(stRes, "未知错误"));
-        }
-        String st = stData.optString("qrCodeStatus", "");
-        if ("INITIAL".equals(st)) return QrPollResult.pending("等待扫码确认…");
-        if ("SCANNED".equals(st)) return QrPollResult.scanned("已扫码，请在手机端确认登录…");
-        if ("EXPIRED".equals(st) || "INVALID".equals(st)
-                || "CANCELED_LOGIN".equals(st) || "CANCELED_AUTHORIZE".equals(st)) {
-            PENDING_QR.remove(gameKey);
-            return QrPollResult.expired(st.startsWith("CANCELED") ? "已取消扫码登录" : "二维码已过期，请重新生成");
-        }
-        if (!"CONFIRMED".equals(st)) return QrPollResult.pending("等待确认 (" + st + ")…");
 
         Map<String, String> sdkHeaders = new LinkedHashMap<>();
         sdkHeaders.put("X-Biz-AppId", APP_ID);
@@ -882,48 +908,144 @@ public final class OppoChannelProvider {
         xApp.put("fromHT", "true");
         sdkHeaders.put("X-App", xApp.toString());
 
-        JSONObject checkRes = identityV1Post(p, "/identity/v1/authn/check",
-                new JSONObject()
-                        .put("accountId", p.qid)
-                        .put("sceneId", ID_V1_SCENE_WEB)
-                        .put("fromRegisterPage", false)
-                        .put("deviceToken", "{}"),
-                mapOf("X-Validation-Method", "scan"));
-        String processToken = checkRes.optInt("code", -1) == 200 && checkRes.optJSONObject("data") != null
-                ? checkRes.optJSONObject("data").optString("processToken", "") : "";
-        if (processToken.isEmpty()) {
-            Map<String, String> retryHeaders = new LinkedHashMap<>(sdkHeaders);
-            retryHeaders.put("X-Validation-Method", "scan");
-            JSONObject retryRes = identityV1Post(p, "/identity/v1/authn/check",
-                    new JSONObject()
-                            .put("accountId", p.qid)
-                            .put("sceneId", ID_V1_SCENE_ANDROID_SDK)
-                            .put("fromRegisterPage", false)
-                            .put("deviceToken", "{}"),
-                    retryHeaders);
-            String retryToken = retryRes.optInt("code", -1) == 200 && retryRes.optJSONObject("data") != null
-                    ? retryRes.optJSONObject("data").optString("processToken", "") : "";
-            if (!retryToken.isEmpty()) {
-                checkRes = retryRes;
-                processToken = retryToken;
-            } else {
-                PENDING_QR.remove(gameKey);
-                return QrPollResult.error("OPPO 扫码校验失败 [check]："
-                        + extractV1Err(checkRes, "无 processToken"));
-            }
-        }
+        String vt = verifyTicket == null ? "" : verifyTicket.trim();
+        String cap = captchaCode == null ? "" : captchaCode.trim();
+        String processToken;
+        String ticket;
 
-        JSONObject valRes = identityV1Post(p, "/identity/v1/authn/validate",
-                new JSONObject()
-                        .put("validateParam", new JSONObject())
-                        .put("processToken", processToken),
-                mapOf("X-Validation-Method", "scan"));
-        String ticket = valRes.optInt("code", -1) == 200 && valRes.optJSONObject("data") != null
-                ? valRes.optJSONObject("data").optString("ticket", "") : "";
-        if (ticket.isEmpty()) {
-            PENDING_QR.remove(gameKey);
-            return QrPollResult.error("OPPO 扫码确认失败 [validate]："
-                    + extractV1Err(valRes, "无 ticket"));
+        if (!vt.isEmpty()) {
+            String pt = verifyProcessToken == null ? "" : verifyProcessToken.trim();
+            if (pt.isEmpty()) pt = p.processToken == null ? "" : p.processToken.trim();
+            if (pt.isEmpty()) {
+                PENDING_QR.remove(gameKey);
+                return QrPollResult.expired("二次验证会话已过期，请重新扫码");
+            }
+            processToken = pt;
+            ticket = vt;
+            Map<String, String> judgeHeaders = p.usedSdkHeaders ? sdkHeaders : null;
+            JSONObject judgeRes = identityV1Post(p, "/completion/v1/redirect-judge",
+                    new JSONObject()
+                            .put("reRegister", false)
+                            .put("processToken", processToken)
+                            .put("ticket", ticket),
+                    judgeHeaders);
+            if (judgeRes.optInt("code", -1) != 200) {
+                PENDING_QR.remove(gameKey);
+                return QrPollResult.error("OPPO 扫码确认失败 [completion]："
+                        + extractV1Err(judgeRes, "流程校验失败"));
+            }
+            JSONObject judgeData = judgeRes.optJSONObject("data");
+            if (judgeData != null) {
+                String updatedTicket = judgeData.optString("ticket", "");
+                if (!isBlank(updatedTicket)) ticket = updatedTicket;
+                if (!isBlank(judgeData.optString("completionUrl", ""))
+                        && !judgeData.optBoolean("loginInterceptGuide", false)) {
+                    PENDING_QR.remove(gameKey);
+                    return QrPollResult.error("OPPO 账号需补全信息，请点击下方「网页登录」完成");
+                }
+            }
+        } else {
+            if (!p.confirmed || cap.isEmpty()) {
+                JSONObject stRes = identityV1Post(p, "/identity/v1/authn/scan-code/check-qrcode",
+                        new JSONObject().put("qid", p.qid), null);
+                JSONObject stData = stRes.optJSONObject("data");
+                if (stRes.optInt("code", -1) != 200 || stData == null) {
+                    return QrPollResult.error("OPPO 扫码状态查询失败：" + extractV1Err(stRes, "未知错误"));
+                }
+                String st = stData.optString("qrCodeStatus", "");
+                if ("INITIAL".equals(st)) return QrPollResult.pending("等待扫码确认…");
+                if ("SCANNED".equals(st)) return QrPollResult.scanned("已扫码，请在手机端确认登录…");
+                if ("EXPIRED".equals(st) || "INVALID".equals(st)
+                        || "CANCELED_LOGIN".equals(st) || "CANCELED_AUTHORIZE".equals(st)) {
+                    PENDING_QR.remove(gameKey);
+                    return QrPollResult.expired(st.startsWith("CANCELED")
+                            ? "已取消扫码登录" : "二维码已过期，请重新生成");
+                }
+                if ("CONFIRMED".equals(st)) {
+                    p.confirmed = true;
+                } else {
+                    return QrPollResult.pending("等待确认 (" + st + ")…");
+                }
+            }
+
+            boolean usedSdkHeaders = false;
+            String usedSceneId = ID_V1_SCENE_WEB;
+            JSONObject checkRes = identityV1Post(p, "/identity/v1/authn/check",
+                    buildCheckBody(p, ID_V1_SCENE_WEB, cap),
+                    mapOf("X-Validation-Method", "scan"));
+            String pt = checkRes.optInt("code", -1) == 200 && checkRes.optJSONObject("data") != null
+                    ? checkRes.optJSONObject("data").optString("processToken", "") : "";
+            if (isBlank(pt)) {
+                if (checkRes.optInt("code", -1) == 101001) {
+                    return needCaptchaResult(p, cap);
+                }
+                Map<String, String> retryHeaders = new LinkedHashMap<>(sdkHeaders);
+                retryHeaders.put("X-Validation-Method", "scan");
+                JSONObject retryRes = identityV1Post(p, "/identity/v1/authn/check",
+                        buildCheckBody(p, ID_V1_SCENE_ANDROID_SDK, cap), retryHeaders);
+                String retryToken = retryRes.optInt("code", -1) == 200 && retryRes.optJSONObject("data") != null
+                        ? retryRes.optJSONObject("data").optString("processToken", "") : "";
+                if (!isBlank(retryToken)) {
+                    pt = retryToken;
+                    usedSdkHeaders = true;
+                    usedSceneId = ID_V1_SCENE_ANDROID_SDK;
+                } else if (retryRes.optInt("code", -1) == 101001) {
+                    return needCaptchaResult(p, cap);
+                } else {
+                    PENDING_QR.remove(gameKey);
+                    return QrPollResult.error("OPPO 扫码校验失败 [check]："
+                            + extractV1Err(checkRes, "无 processToken"));
+                }
+            }
+            processToken = pt;
+
+            Map<String, String> valHeaders;
+            if (usedSdkHeaders) {
+                valHeaders = new LinkedHashMap<>(sdkHeaders);
+                valHeaders.put("X-Validation-Method", "scan");
+            } else {
+                valHeaders = mapOf("X-Validation-Method", "scan");
+            }
+            JSONObject valRes = identityV1Post(p, "/identity/v1/authn/validate",
+                    new JSONObject()
+                            .put("validateParam", new JSONObject())
+                            .put("processToken", processToken),
+                    valHeaders);
+            JSONObject valData = valRes.optInt("code", -1) == 200 ? valRes.optJSONObject("data") : null;
+            ticket = valData == null ? "" : valData.optString("ticket", "");
+            if (isBlank(ticket)) {
+                if (valData != null && !isBlank(valData.optString("verificationUrl", ""))) {
+                    p.confirmed = true;
+                    p.processToken = processToken;
+                    p.sceneId = usedSceneId;
+                    p.usedSdkHeaders = usedSdkHeaders;
+                    String verifyUrl = ID_V1_VERIFY_ORIGIN + "/identify-engine-web"
+                            + "?sceneId=" + ChannelHttp.quoteStrict(usedSceneId)
+                            + "&bizAppKey=" + ChannelHttp.quoteStrict(BIZ_APP_KEY)
+                            + "&region=CN"
+                            + "&processToken=" + ChannelHttp.quoteStrict(processToken);
+                    return QrPollResult.needVerify(
+                            verifyUrl,
+                            ID_V1_VERIFY_ORIGIN,
+                            "OPPO 触发二次安全校验，请在弹出的验证页中完成验证",
+                            "验证通过后将自动登录，无需重新扫码");
+                }
+                PENDING_QR.remove(gameKey);
+                if (valData != null) {
+                    String acctStatus = valData.optString("accountStatus", "");
+                    if (!isBlank(acctStatus) && !"NORMAL".equals(acctStatus)) {
+                        return QrPollResult.error("OPPO 账号状态异常 (" + acctStatus
+                                + ")，请改用「网页登录」查看");
+                    }
+                    if (valData.has("registered") && !valData.optBoolean("registered", true)) {
+                        return QrPollResult.error("该 OPPO 账号未完成注册，请先在网页端登录");
+                    }
+                    return QrPollResult.error("OPPO 扫码确认失败 [validate]：无 ticket (keys="
+                            + jsonKeysCsv(valData) + ")");
+                }
+                return QrPollResult.error("OPPO 扫码确认失败 [validate]："
+                        + extractV1Err(valRes, "无 ticket"));
+            }
         }
 
         JSONObject loginRes = identityV1Post(p, "/identity/v1/authn/login",
@@ -939,10 +1061,21 @@ public final class OppoChannelProvider {
                     + extractV1Err(loginRes, "无数据"));
         }
         JSONObject accToken = lr.optJSONObject("accountToken");
-        if (accToken == null || isBlank(accToken.optString("idToken", ""))
-                || isBlank(lr.optString("ssoid", ""))) {
+        boolean hasIdToken = accToken != null && !isBlank(accToken.optString("idToken", ""));
+        JSONObject secMap = lr.optJSONObject("secondaryTokenMap");
+        boolean hasSecMap = false;
+        if (secMap != null) {
+            Iterator<String> keys = secMap.keys();
+            while (keys.hasNext()) {
+                if (!isBlank(secMap.optString(keys.next(), ""))) {
+                    hasSecMap = true;
+                    break;
+                }
+            }
+        }
+        if (isBlank(lr.optString("ssoid", "")) || (!hasIdToken && !hasSecMap)) {
             PENDING_QR.remove(gameKey);
-            return QrPollResult.error("OPPO 扫码返回字段异常");
+            return QrPollResult.error("OPPO 扫码返回字段异常: keys=" + jsonKeysCsv(lr));
         }
         String nick = completeWebLogin(context, gameKey, config, lr);
         PENDING_QR.remove(gameKey);
@@ -961,56 +1094,167 @@ public final class OppoChannelProvider {
 
     // ── Public Lifecycle: Web Login -> Authorize -> Fetch Accounts ──────
 
+    private static boolean isValidGameLogin(GameSdkLoginResp res) {
+        return res != null && (res.code.isEmpty() || "200".equals(res.code)) && !isBlank(res.ticket);
+    }
+
+    private static final class EnsureGameLoginOutcome {
+        final GameSdkLoginResp loginRes;
+        final String secondaryToken;
+        final OppoDeviceState dev;
+        final String diag;
+        final Throwable lastErr;
+
+        EnsureGameLoginOutcome(GameSdkLoginResp loginRes, String secondaryToken,
+                               OppoDeviceState dev, String diag, Throwable lastErr) {
+            this.loginRes = loginRes;
+            this.secondaryToken = secondaryToken;
+            this.dev = dev;
+            this.diag = diag;
+            this.lastErr = lastErr;
+        }
+    }
+
+    private static EnsureGameLoginOutcome ensureGameLogin(Context context, String gameKey, String pkgName,
+                                                          JSONObject cred, OppoDeviceState dev, int sdkVer,
+                                                          boolean allowRefresh) throws Exception {
+        OppoDeviceState curDev = dev;
+        String secondaryToken = pickSecondaryToken(cred);
+        GameSdkLoginResp loginRes = null;
+        Throwable lastErr = null;
+        String diag = "cached";
+
+        if (!isBlank(secondaryToken)) {
+            try {
+                loginRes = callGameSdkLogin(pkgName, secondaryToken, curDev, sdkVer);
+            } catch (Throwable e) {
+                lastErr = e;
+            }
+        }
+        if (!isValidGameLogin(loginRes) && allowRefresh) {
+            JSONObject loginResp = cred.optJSONObject("loginResp");
+            JSONObject refreshResp = null;
+            if (loginResp != null) {
+                try {
+                    refreshResp = refreshOpenAccount(curDev, loginResp);
+                } catch (Throwable e) {
+                    lastErr = e;
+                }
+            }
+            if (refreshResp != null && refreshResp.optBoolean("success", false)) {
+                JSONObject data = refreshResp.optJSONObject("data");
+                if (data != null && loginResp != null) {
+                    JSONObject secMap = data.optJSONObject("secondaryTokenMap");
+                    if (secMap != null && secMap.length() > 0) {
+                        cred.put("secondaryTokenMap", secMap);
+                        JSONObject dst = loginResp.optJSONObject("secondaryTokenMap");
+                        if (dst == null) {
+                            dst = new JSONObject();
+                            loginResp.put("secondaryTokenMap", dst);
+                        }
+                        Iterator<String> keys = secMap.keys();
+                        while (keys.hasNext()) {
+                            String k = keys.next();
+                            dst.put(k, secMap.optString(k));
+                        }
+                    }
+                    String newDevId = data.optString("deviceId", "");
+                    if (!isBlank(newDevId)) {
+                        loginResp.put("deviceId", newDevId);
+                        curDev = ensureDevice(context, gameKey, newDevId);
+                    }
+                    secondaryToken = pickSecondaryToken(cred);
+                    if (!isBlank(secondaryToken)) {
+                        try {
+                            loginRes = callGameSdkLogin(pkgName, secondaryToken, curDev, sdkVer);
+                            lastErr = null;
+                            diag = "rt_ok";
+                        } catch (Throwable e) {
+                            lastErr = e;
+                        }
+                    }
+                }
+            }
+        }
+        return new EnsureGameLoginOutcome(loginRes, secondaryToken, curDev, diag, lastErr);
+    }
+
     public static String completeWebLogin(Context context, String gameKey, ChannelConfig config,
                                           JSONObject loginResp) throws Exception {
         JSONObject accountToken = loginResp.optJSONObject("accountToken");
-        if (accountToken == null) throw new IllegalStateException("OPPO 登录响应缺少 accountToken");
-        String idToken = accountToken.optString("idToken");
-        if (isBlank(idToken) || isBlank(loginResp.optString("ssoid"))) {
-            throw new IllegalStateException("OPPO 登录响应不完整");
+        String idToken = accountToken == null ? "" : accountToken.optString("idToken", "");
+        String ssoid = loginResp.optString("ssoid", "");
+        if (isBlank(ssoid)) {
+            throw new IllegalStateException("OPPO 登录响应缺少 ssoid");
         }
-        OppoDeviceState dev = ensureDevice(context, gameKey, loginResp.optString("deviceId"));
-        JSONObject authResp = authorizeOpenAccount(dev, idToken);
-        if (!authResp.optBoolean("success", false)) throw new IllegalStateException("OPPO OpenAccount 授权失败");
-        JSONObject authData = authResp.optJSONObject("data");
-        String serverDevId = authData == null ? "" : authData.optString("deviceId");
-        if (!isBlank(serverDevId)) {
-            loginResp.put("deviceId", serverDevId);
-            dev = ensureDevice(context, gameKey, serverDevId);
+        OppoDeviceState dev = ensureDevice(context, gameKey, loginResp.optString("deviceId", ""));
+        if (!isBlank(idToken)) {
+            JSONObject authResp = authorizeOpenAccount(dev, idToken);
+            if (!authResp.optBoolean("success", false)) {
+                throw new IllegalStateException("OPPO OpenAccount 授权失败");
+            }
+            JSONObject authData = authResp.optJSONObject("data");
+            String serverDevId = authData == null ? "" : authData.optString("deviceId", "");
+            if (!isBlank(serverDevId)) {
+                loginResp.put("deviceId", serverDevId);
+                dev = ensureDevice(context, gameKey, serverDevId);
+            }
         }
 
         JSONObject cred = new JSONObject();
         cred.put("loginResp", loginResp);
-        cred.put("authorized", true);
+        cred.put("authorized", !isBlank(idToken));
         cred.put("updatedAt", System.currentTimeMillis());
 
         int sdkVer = sdkVer(config);
         String pkgName = config.get("packageName");
         String secondaryToken = pickSecondaryToken(cred);
-        String displayNick = loginResp.optString("ssoid");
+        if (isBlank(idToken) && isBlank(secondaryToken)) {
+            throw new IllegalStateException("OPPO 登录响应缺少 accountToken 与 secondaryTokenMap");
+        }
+        String displayNick = loginResp.optString("userName", "");
+        if (isBlank(displayNick)) displayNick = loginResp.optString("accountName", "");
+        if (isBlank(displayNick)) displayNick = ssoid;
 
         if (!isBlank(secondaryToken) && !isBlank(pkgName)) {
-            try {
-                GameSdkLoginResp loginRes = callGameSdkLogin(pkgName, secondaryToken, dev, sdkVer);
-                if (!isBlank(loginRes.userName)) displayNick = loginRes.userName;
-                LatestRoleResp roleRes = callGameSdkLatestRole(pkgName, secondaryToken, dev, sdkVer);
-                if (!roleRes.accounts.isEmpty()) {
-                    FormattedAccounts formatted = formatRoleAccounts(roleRes.accounts);
-                    cred.put("accounts", formatted.array);
-                    List<OppoRoleAccount> sorted = new ArrayList<OppoRoleAccount>(roleRes.accounts);
-                    Collections.sort(sorted, new Comparator<OppoRoleAccount>() {
-                        @Override
-                        public int compare(OppoRoleAccount a, OppoRoleAccount b) {
-                            return Long.compare(b.loginTime, a.loginTime);
-                        }
-                    });
-                    OppoRoleAccount best = sorted.get(0);
-                    cred.put("chosenAccountId", best.accountId);
-                    String chosenLabel = formatted.labels.get(best.accountId);
-                    if (chosenLabel == null) chosenLabel = "";
-                    if (!isBlank(chosenLabel)) displayNick = chosenLabel;
+            EnsureGameLoginOutcome outcome = ensureGameLogin(
+                    context, gameKey, pkgName, cred, dev, sdkVer, isBlank(idToken));
+            dev = outcome.dev;
+            secondaryToken = outcome.secondaryToken;
+            GameSdkLoginResp loginRes = outcome.loginRes;
+            if (isBlank(idToken) && !isValidGameLogin(loginRes)) {
+                String detail;
+                if (loginRes != null) {
+                    detail = "code=" + loginRes.code + (!isBlank(loginRes.msg) ? " " + loginRes.msg : "");
+                } else if (outcome.lastErr != null) {
+                    detail = outcome.lastErr.getMessage() != null
+                            ? outcome.lastErr.getMessage() : outcome.lastErr.getClass().getSimpleName();
+                } else {
+                    detail = "无返回";
                 }
-            } catch (Throwable ignored) {}
+                throw new IllegalStateException("OPPO 游戏换票失败: " + detail);
+            }
+            if (loginRes != null) {
+                if (!isBlank(loginRes.userName)) displayNick = loginRes.userName;
+                try {
+                    LatestRoleResp roleRes = callGameSdkLatestRole(pkgName, secondaryToken, dev, sdkVer);
+                    if (!roleRes.accounts.isEmpty()) {
+                        FormattedAccounts formatted = formatRoleAccounts(roleRes.accounts);
+                        cred.put("accounts", formatted.array);
+                        List<OppoRoleAccount> sorted = new ArrayList<OppoRoleAccount>(roleRes.accounts);
+                        Collections.sort(sorted, new Comparator<OppoRoleAccount>() {
+                            @Override
+                            public int compare(OppoRoleAccount a, OppoRoleAccount b) {
+                                return Long.compare(b.loginTime, a.loginTime);
+                            }
+                        });
+                        OppoRoleAccount best = sorted.get(0);
+                        cred.put("chosenAccountId", best.accountId);
+                        String chosenLabel = formatted.labels.get(best.accountId);
+                        if (!isBlank(chosenLabel)) displayNick = chosenLabel;
+                    }
+                } catch (Throwable ignored) {}
+            }
         }
 
         cred.put("nick", displayNick);
@@ -1049,53 +1293,14 @@ public final class OppoChannelProvider {
         if (isBlank(pkgName)) return null;
 
         int sdkVer = sdkVer(config);
-        OppoDeviceState dev = ensureDevice(context, gameKey, loginResp.optString("deviceId"));
-        String secondaryToken = pickSecondaryToken(cred);
-        String diag = "cached";
-
-        GameSdkLoginResp loginRes;
-        if (!isBlank(secondaryToken)) {
-            try { loginRes = callGameSdkLogin(pkgName, secondaryToken, dev, sdkVer); }
-            catch (Throwable t) { loginRes = null; }
-        } else {
-            loginRes = null;
-        }
-
-        if (loginRes == null || (!loginRes.code.isEmpty() && !"200".equals(loginRes.code))
-                || isBlank(loginRes.ticket)) {
-            JSONObject refreshResp;
-            try { refreshResp = refreshOpenAccount(dev, loginResp); }
-            catch (Throwable t) { refreshResp = null; }
-            if (refreshResp == null) return null;
-            if (!refreshResp.optBoolean("success", false)) return null;
-            JSONObject data = refreshResp.optJSONObject("data");
-            if (data == null) return null;
-            JSONObject secMap = data.optJSONObject("secondaryTokenMap");
-            if (secMap != null && secMap.length() > 0) {
-                cred.put("secondaryTokenMap", secMap);
-                JSONObject dst = loginResp.optJSONObject("secondaryTokenMap");
-                if (dst == null) {
-                    dst = new JSONObject();
-                    loginResp.put("secondaryTokenMap", dst);
-                }
-                Iterator<String> keys = secMap.keys();
-                while (keys.hasNext()) {
-                    String k = keys.next();
-                    dst.put(k, secMap.optString(k));
-                }
-            }
-            String newDevId = data.optString("deviceId");
-            if (!isBlank(newDevId)) {
-                loginResp.put("deviceId", newDevId);
-                dev = ensureDevice(context, gameKey, newDevId);
-            }
-            secondaryToken = pickSecondaryToken(cred);
-            if (isBlank(secondaryToken)) return null;
-            loginRes = callGameSdkLogin(pkgName, secondaryToken, dev, sdkVer);
-            diag = "rt_ok";
-        }
-
-        if ((!loginRes.code.isEmpty() && !"200".equals(loginRes.code)) || isBlank(loginRes.ticket)) {
+        OppoDeviceState initDev = ensureDevice(context, gameKey, loginResp.optString("deviceId", ""));
+        EnsureGameLoginOutcome outcome = ensureGameLogin(
+                context, gameKey, pkgName, cred, initDev, sdkVer, true);
+        OppoDeviceState dev = outcome.dev;
+        String secondaryToken = outcome.secondaryToken;
+        GameSdkLoginResp loginRes = outcome.loginRes;
+        String diag = outcome.diag;
+        if (!isValidGameLogin(loginRes) || loginRes == null) {
             return null;
         }
 

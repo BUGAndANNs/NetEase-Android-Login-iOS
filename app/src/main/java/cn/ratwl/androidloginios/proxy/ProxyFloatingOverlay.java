@@ -33,6 +33,7 @@ import cn.ratwl.androidloginios.R;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelAccountEntry;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelAccountSummary;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
+import cn.ratwl.androidloginios.channel.ChannelModels.SavedQrChannelAccount;
 import cn.ratwl.androidloginios.channel.ChannelStore;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 import cn.ratwl.androidloginios.ui.UiKit;
@@ -79,6 +80,8 @@ public final class ProxyFloatingOverlay {
     private TextView iosChip;
     private LinearLayout channelSection;
     private LinearLayout channelGrid;
+    private LinearLayout savedQrSection;
+    private LinearLayout savedQrList;
     private LinearLayout accountSection;
     private TextView accountHeaderLabel;
     private TextView accountChevron;
@@ -93,6 +96,7 @@ public final class ProxyFloatingOverlay {
     private ProxyTargetMode currentMode = ProxyTargetMode.OFFICIAL_ANDROID;
     private String currentGameKey = "";
     private List<ChannelType> loggedInChannels = new ArrayList<>();
+    private List<SavedQrChannelAccount> savedQrAccounts = new ArrayList<>();
 
     public ProxyFloatingOverlay(Context context, Callback callback) {
         this.context = context.getApplicationContext();
@@ -100,7 +104,8 @@ public final class ProxyFloatingOverlay {
         this.windowManager = (WindowManager) this.context.getSystemService(Context.WINDOW_SERVICE);
     }
 
-    public void showOrUpdate(ProxyTargetMode mode, String gameKey, List<ChannelType> channels) {
+    public void showOrUpdate(ProxyTargetMode mode, String gameKey, List<ChannelType> channels,
+                             List<SavedQrChannelAccount> savedQr) {
         runOnMain(() -> {
             ProxyTargetMode next = mode == null ? ProxyTargetMode.OFFICIAL_ANDROID : mode;
             if (!next.id().equals(currentMode.id())) {
@@ -109,6 +114,7 @@ public final class ProxyFloatingOverlay {
             currentMode = next;
             currentGameKey = gameKey == null ? "" : gameKey;
             loggedInChannels = channels == null ? new ArrayList<>() : new ArrayList<>(channels);
+            savedQrAccounts = savedQr == null ? new ArrayList<>() : new ArrayList<>(savedQr);
             if (!Settings.canDrawOverlays(context)) {
                 hideInternal();
                 return;
@@ -269,6 +275,8 @@ public final class ProxyFloatingOverlay {
         iosChip = null;
         channelSection = null;
         channelGrid = null;
+        savedQrSection = null;
+        savedQrList = null;
         accountSection = null;
         accountHeaderLabel = null;
         accountChevron = null;
@@ -306,6 +314,9 @@ public final class ProxyFloatingOverlay {
             shortLabel = "安卓";
         } else if (currentMode == ProxyTargetMode.OFFICIAL_IOS) {
             shortLabel = "iOS";
+        } else if (currentMode instanceof ProxyTargetMode.SavedQr) {
+            shortLabel = ChannelStore.qrChannelDisplayName(
+                    ((ProxyTargetMode.SavedQr) currentMode).loginChannel);
         } else {
             shortLabel = ((ProxyTargetMode.Channel) currentMode).channelType.shortName;
         }
@@ -316,13 +327,67 @@ public final class ProxyFloatingOverlay {
         styleModeChip(androidChip, currentMode == ProxyTargetMode.OFFICIAL_ANDROID);
         styleModeChip(iosChip, currentMode == ProxyTargetMode.OFFICIAL_IOS);
         rebuildChannelChipsInternal();
+        rebuildSavedQrChipsInternal();
         rebuildAccountSelectorInternal();
+    }
+
+    /** 扫码缓存模式按 loginChannel 反查品牌图标。 */
+    private static ChannelType channelTypeForQr(String loginChannel) {
+        if (loginChannel == null) {
+            return null;
+        }
+        for (ChannelType t : ChannelType.values()) {
+            if (loginChannel.equals(t.loginChannel)) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** 悬浮面板「扫码缓存」区：最多展示 4 个，点选即切换到该缓存账号模式。 */
+    private void rebuildSavedQrChipsInternal() {
+        if (savedQrSection == null || savedQrList == null) {
+            return;
+        }
+        savedQrList.removeAllViews();
+        if (savedQrAccounts.isEmpty()) {
+            savedQrSection.setVisibility(View.GONE);
+            return;
+        }
+        savedQrSection.setVisibility(View.VISIBLE);
+        String activeQrId = currentMode instanceof ProxyTargetMode.SavedQr
+                ? ((ProxyTargetMode.SavedQr) currentMode).recordId : null;
+        int limit = Math.min(4, savedQrAccounts.size());
+        for (int idx = 0; idx < limit; idx++) {
+            final SavedQrChannelAccount acct = savedQrAccounts.get(idx);
+            final boolean selected = acct.id != null && acct.id.equals(activeQrId);
+            TextView chip = UiKit.text(context,
+                    (selected ? "✓ " : "") + acct.displayLabel,
+                    11.5f, COLOR_MUTED_TEXT, selected);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setPadding(dp(9), dp(6), dp(9), dp(6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (idx > 0) {
+                lp.topMargin = dp(4);
+            }
+            chip.setLayoutParams(lp);
+            styleModeChip(chip, selected);
+            chip.setOnClickListener(v -> {
+                callback.onSwitchMode(new ProxyTargetMode.SavedQr(
+                        acct.id, acct.loginChannel, acct.displayLabel));
+                setExpandedInternal(false);
+            });
+            savedQrList.addView(chip);
+        }
     }
 
     private void applyModeIcon(ImageView icon, ProxyTargetMode mode) {
         if (icon == null) {
             return;
         }
+        String shortLabel = null;
         if (mode == ProxyTargetMode.OFFICIAL_ANDROID) {
             icon.setImageResource(R.drawable.ic_brand_android);
             icon.setColorFilter(Color.parseColor("#4ADE80"));
@@ -330,7 +395,17 @@ public final class ProxyFloatingOverlay {
             icon.setImageResource(R.drawable.ic_brand_apple);
             icon.setColorFilter(Color.WHITE);
         } else {
-            ChannelType ch = ((ProxyTargetMode.Channel) mode).channelType;
+            ChannelType ch;
+            if (mode instanceof ProxyTargetMode.SavedQr) {
+                ch = channelTypeForQr(((ProxyTargetMode.SavedQr) mode).loginChannel);
+            } else {
+                ch = ((ProxyTargetMode.Channel) mode).channelType;
+            }
+            if (ch == null) {
+                icon.setImageResource(R.drawable.ic_brand_android);
+                icon.setColorFilter(Color.parseColor("#4ADE80"));
+                return;
+            }
             int res;
             switch (ch) {
                 case APPLE: res = R.drawable.ic_brand_apple; break;
@@ -717,6 +792,23 @@ public final class ProxyFloatingOverlay {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         channelSection.addView(channelGrid);
         panel.addView(channelSection);
+
+        // 扫码缓存快捷切换区（v2.2.5）：有缓存账号时才显示，最多列 4 个
+        savedQrSection = new LinearLayout(context);
+        savedQrSection.setOrientation(LinearLayout.VERTICAL);
+        savedQrSection.setVisibility(View.GONE);
+        savedQrSection.setLayoutParams(rowParams(8));
+        TextView savedQrHeader = UiKit.text(context, "扫码缓存", 10.5f, COLOR_MUTED_TEXT, false);
+        LinearLayout.LayoutParams savedHeaderLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        savedHeaderLp.bottomMargin = dp(5);
+        savedQrSection.addView(savedQrHeader, savedHeaderLp);
+        savedQrList = new LinearLayout(context);
+        savedQrList.setOrientation(LinearLayout.VERTICAL);
+        savedQrList.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        savedQrSection.addView(savedQrList);
+        panel.addView(savedQrSection);
 
         // 内联账号选择区（上游 v2.0.5 样式）：触发条 + 可展开账号列表
         accountSection = new LinearLayout(context);

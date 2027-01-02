@@ -660,7 +660,19 @@ public final class ChannelWebLoginActivity extends Activity {
                 JSONObject loginResp = paramObj.optJSONObject("loginResp");
                 if (loginResp == null) loginResp = paramObj;
                 JSONObject accountToken = loginResp.optJSONObject("accountToken");
-                if (accountToken != null && !isBlank(accountToken.optString("idToken"))) {
+                boolean hasIdToken = accountToken != null && !isBlank(accountToken.optString("idToken"));
+                JSONObject secMap = loginResp.optJSONObject("secondaryTokenMap");
+                boolean hasSecMap = false;
+                if (secMap != null) {
+                    java.util.Iterator<String> keys = secMap.keys();
+                    while (keys.hasNext()) {
+                        if (!isBlank(secMap.optString(keys.next()))) {
+                            hasSecMap = true;
+                            break;
+                        }
+                    }
+                }
+                if (!isBlank(loginResp.optString("ssoid")) && (hasIdToken || hasSecMap)) {
                     completeOppo(loginResp);
                 }
                 sendJsCallback(isPopup, cb,
@@ -807,7 +819,7 @@ public final class ChannelWebLoginActivity extends Activity {
             public void run() {
                 while (pollingActive.get() && !handled.get() && !isFinishing()) {
                     try {
-                        Thread.sleep(1800L);
+                        Thread.sleep(600L);
                     } catch (InterruptedException e) {
                         break;
                     }

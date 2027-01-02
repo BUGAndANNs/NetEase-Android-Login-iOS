@@ -42,6 +42,7 @@ public class MpayProxyService extends Service {
 
     private static volatile MpayProxyServer sharedServer;
     private static volatile ProxyRuntimeState runtimeState = new ProxyRuntimeState();
+    private static volatile long accountRevision = 0L;
     private PowerManager.WakeLock wakeLock;
     private ProxyFloatingOverlay floatingOverlay;
 
@@ -137,6 +138,20 @@ public class MpayProxyService extends Service {
             appCtx.startForegroundService(new Intent(appCtx, MpayProxyService.class));
         } catch (Throwable ignored) {}
     }
+
+    /** 账号存储变化（扫码缓存新增/续期/失效）后刷新运行时状态与悬浮窗列表。 */
+    public static void notifyAccountStoreChanged(Context context) {
+        accountRevision += 1L;
+        MpayProxyServer server = sharedServer;
+        boolean running = server != null && server.isRunning();
+        int port = running ? server.getPort() : -1;
+        publishState(new ProxyRuntimeState(running, port, server != null ? server.getActiveTarget() : null));
+        if (running) {
+            syncOverlayIfRunning(context);
+        }
+    }
+
+    public static long getAccountRevision() { return accountRevision; }
 
     public static void stopProxy(Context context) {
         Context appCtx = context.getApplicationContext();
@@ -258,12 +273,18 @@ public class MpayProxyService extends Service {
         boolean running = server != null && server.isRunning();
         if (running && isOverlayEnabled(this) && hasOverlayPermission(this)) {
             List<ChannelType> channels = loggedInChannels(target);
+            List<cn.ratwl.androidloginios.channel.ChannelModels.SavedQrChannelAccount> savedQr =
+                    target != null
+                            ? ChannelStore.listSavedQrAccounts(this, target.gameKey)
+                            : new ArrayList<cn.ratwl.androidloginios.channel.ChannelModels.SavedQrChannelAccount>();
             ProxyLog.add("[悬浮窗] 同步显示/更新悬浮面板: 模式="
-                    + (target != null ? target.mode.displayName() : "默认") + "，已登录渠道数=" + channels.size());
+                    + (target != null ? target.mode.displayName() : "默认") + "，已登录渠道数=" + channels.size()
+                    + "，扫码缓存=" + savedQr.size());
             ensureOverlay().showOrUpdate(
                     target != null ? target.mode : ProxyTargetMode.OFFICIAL_ANDROID,
                     target != null ? target.gameKey : "",
-                    channels);
+                    channels,
+                    savedQr);
         } else if (floatingOverlay != null) {
             ProxyLog.add("[悬浮窗] 同步隐藏悬浮面板（running=" + running + "，开关="
                     + isOverlayEnabled(this) + "，权限=" + hasOverlayPermission(this) + "）");
@@ -297,9 +318,14 @@ public class MpayProxyService extends Service {
                     "127.0.0.1:" + port + " · " + mode.displayName() + "（等待目标游戏连接）"));
         }
         syncOverlay(updated);
-        String msg = mode instanceof ProxyTargetMode.Channel
-                ? "已切换为 " + mode.displayName() + "，游戏内点扫码登录生效"
-                : "已切换为 " + mode.displayName();
+        String msg;
+        if (mode instanceof ProxyTargetMode.Channel) {
+            msg = "已切换为 " + mode.displayName() + "，游戏内点扫码登录生效";
+        } else if (mode instanceof ProxyTargetMode.SavedQr) {
+            msg = "已切换为 " + mode.displayName() + "，游戏内点扫码登录生效";
+        } else {
+            msg = "已切换为 " + mode.displayName();
+        }
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 

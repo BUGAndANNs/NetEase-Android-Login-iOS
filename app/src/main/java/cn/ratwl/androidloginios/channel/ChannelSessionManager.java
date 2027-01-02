@@ -95,7 +95,7 @@ public final class ChannelSessionManager {
             case HUAWEI: return HuaweiChannelProvider.startQr(context, gameKey);
             case HONOR: return HonorChannelProvider.startQr(context, gameKey);
             case VIVO: return VivoChannelProvider.startQr(gameKey, config);
-            case OPPO: return OppoChannelProvider.startQr(gameKey, config);
+            case OPPO: return OppoChannelProvider.startQr(context, gameKey, config);
             case MYAPP: return MyAppWeChatChannelProvider.startQr(gameKey, config);
             case MYAPP_QQ: return MyAppQqChannelProvider.startQr(gameKey, config);
             default: throw new IllegalStateException("渠道 " + config.channel.displayName + " 不支持二维码登录");
@@ -120,7 +120,9 @@ public final class ChannelSessionManager {
                 @Override public QrPollResult run() throws Exception { return VivoChannelProvider.pollQr(context, gameKey, config); }
             });
             case OPPO: return safePoll(new QrPollCall() {
-                @Override public QrPollResult run() throws Exception { return OppoChannelProvider.pollQr(context, gameKey, config); }
+                @Override public QrPollResult run() throws Exception {
+                    return OppoChannelProvider.pollQr(context, gameKey, config, "", "", "");
+                }
             });
             case MYAPP: return safePoll(new QrPollCall() {
                 @Override public QrPollResult run() throws Exception { return MyAppWeChatChannelProvider.pollQr(context, gameKey, config); }
@@ -130,6 +132,19 @@ public final class ChannelSessionManager {
             });
             default: return QrPollResult.error("渠道 " + config.channel.displayName + " 不支持二维码轮询");
         }
+    }
+
+    public static QrPollResult submitOppoQrStep(final Context context, final String gameKey,
+                                                final ChannelConfig config, final String captchaCode,
+                                                final String verifyTicket, final String verifyProcessToken) {
+        return safePoll(new QrPollCall() {
+            @Override public QrPollResult run() throws Exception {
+                return OppoChannelProvider.pollQr(context, gameKey, config,
+                        captchaCode == null ? "" : captchaCode,
+                        verifyTicket == null ? "" : verifyTicket,
+                        verifyProcessToken == null ? "" : verifyProcessToken);
+            }
+        });
     }
 
     public static QrPollResult confirmQrGrant(Context context, String gameKey, ChannelConfig config) {

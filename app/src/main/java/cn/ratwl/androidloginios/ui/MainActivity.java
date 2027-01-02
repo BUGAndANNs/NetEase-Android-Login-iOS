@@ -27,6 +27,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -109,6 +110,18 @@ public class MainActivity extends Activity {
     private int currentTab = 1; // 0=iOS 登录, 1=渠道服/代理, 2=模块/版本；启动默认显示渠道服/代理
     private LinearLayout gameCard;
     private LinearLayout banner;
+    private View statusToast;
+    private LinearLayout statusToastBox;
+    private ProgressBar statusToastProgress;
+    private TextView statusToastIcon;
+    private TextView statusToastText;
+    private long statusNonce;
+    private final Runnable statusToastHide = new Runnable() {
+        @Override
+        public void run() {
+            hideStatusToastNow();
+        }
+    };
     private LinearLayout optionStandard;
     private LinearLayout optionSaf;
     private LinearLayout safRow;
@@ -339,6 +352,16 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 底部悬浮提示条（上游 v2.2.5 FloatingStatusToast）
+        statusToast = buildStatusToast();
+        FrameLayout.LayoutParams toastLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        toastLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        toastLp.leftMargin = UiKit.dp(this, 20);
+        toastLp.rightMargin = UiKit.dp(this, 20);
+        toastLp.bottomMargin = UiKit.dp(this, 14);
+        root.addView(statusToast, toastLp);
         UiKit.setupEdgeToEdge(this, p.dark, root, 0, 0, 0);
 
         proxyFragment = new ProxyFragment();
@@ -612,9 +635,8 @@ public class MainActivity extends Activity {
     private LinearLayout buildIosPanel() {
         LinearLayout panel = UiKit.column(this);
 
+        // 状态反馈改用底部悬浮提示条，顶部横幅不再占位（上游 v2.2.5）
         banner = UiKit.column(this);
-        panel.addView(banner, UiKit.matchWrap());
-        panel.addView(UiKit.spacer(this, 12));
 
         LinearLayout card = UiKit.card(this, p, 22f);
         int pad = UiKit.dp(this, 16);
@@ -1048,8 +1070,132 @@ public class MainActivity extends Activity {
         gameCard.addView(pills, UiKit.matchWrap());
     }
 
+    /** 底部悬浮提示条：深色圆角浮条，点击可关闭，busy 时常显。 */
+    private View buildStatusToast() {
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setVisibility(View.GONE);
+        wrap.setClickable(true);
+        wrap.setOnClickListener(v -> {
+            if (!busy) {
+                main.removeCallbacks(statusToastHide);
+                hideStatusToastNow();
+            }
+        });
+
+        statusToastBox = new LinearLayout(this);
+        statusToastBox.setOrientation(LinearLayout.HORIZONTAL);
+        statusToastBox.setGravity(Gravity.CENTER_VERTICAL);
+        statusToastBox.setPadding(UiKit.dp(this, 15), UiKit.dp(this, 11),
+                UiKit.dp(this, 15), UiKit.dp(this, 11));
+        statusToastBox.setElevation(UiKit.dp(this, 8));
+        wrap.addView(statusToastBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        statusToastProgress = new ProgressBar(this);
+        statusToastProgress.setIndeterminate(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            statusToastProgress.setIndeterminateTintList(
+                    android.content.res.ColorStateList.valueOf(0xFF93C5FD));
+        }
+        LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(
+                UiKit.dp(this, 16), UiKit.dp(this, 16));
+        progLp.rightMargin = UiKit.dp(this, 10);
+        statusToastProgress.setVisibility(View.GONE);
+        statusToastBox.addView(statusToastProgress, progLp);
+
+        statusToastIcon = UiKit.text(this, "ⓘ", 13.5f, 0xFFCBD5E1, true);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        iconLp.rightMargin = UiKit.dp(this, 10);
+        statusToastBox.addView(statusToastIcon, iconLp);
+
+        statusToastText = UiKit.text(this, "", 12.5f, Color.WHITE, true);
+        statusToastText.setMaxLines(3);
+        statusToastText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        statusToastBox.addView(statusToastText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return wrap;
+    }
+
+    /** 按 busy / tone / nonce 刷新底部悬浮提示条（对齐上游 FloatingStatusToast）。 */
+    private void renderStatusToast(boolean autoHide) {
+        if (statusToast == null || statusToastBox == null) {
+            return;
+        }
+        main.removeCallbacks(statusToastHide);
+        if (message == null || message.trim().isEmpty()) {
+            statusToast.setVisibility(View.GONE);
+            return;
+        }
+        boolean show = busy || (statusNonce > 0L);
+        if (!show) {
+            statusToast.setVisibility(View.GONE);
+            return;
+        }
+        int accent;
+        if (busy) {
+            accent = 0xFF93C5FD;
+        } else if (tone == StatusTone.SUCCESS) {
+            accent = p.success;
+        } else if (tone == StatusTone.WARNING) {
+            accent = p.warn;
+        } else if (tone == StatusTone.ERROR) {
+            accent = p.error;
+        } else {
+            accent = 0xFFCBD5E1;
+        }
+        int container = p.dark ? 0xF2243046 : 0xEB151D2E;
+        statusToastBox.setBackground(UiKit.stroked(this, container,
+                withAlpha(accent, 0x59), 20f, 1f));
+        statusToastText.setText(message);
+        statusToastProgress.setVisibility(busy ? View.VISIBLE : View.GONE);
+        statusToastIcon.setVisibility(busy ? View.GONE : View.VISIBLE);
+        if (!busy) {
+            if (tone == StatusTone.SUCCESS) {
+                statusToastIcon.setText("✓");
+            } else if (tone == StatusTone.WARNING || tone == StatusTone.ERROR) {
+                statusToastIcon.setText("!");
+            } else {
+                statusToastIcon.setText("ⓘ");
+            }
+            statusToastIcon.setTextColor(accent);
+        }
+        if (statusToast.getVisibility() != View.VISIBLE) {
+            statusToast.setAlpha(0f);
+            statusToast.setTranslationY(UiKit.dp(this, 12));
+            statusToast.setVisibility(View.VISIBLE);
+            statusToast.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        }
+        if (!busy && autoHide) {
+            long duration = message.length() > 26 ? 3400L : 2400L;
+            main.postDelayed(statusToastHide, duration);
+        }
+    }
+
+    private void hideStatusToastNow() {
+        if (statusToast == null || busy) {
+            return;
+        }
+        statusToast.animate().alpha(0f).translationY(UiKit.dp(this, 10))
+                .setDuration(160)
+                .withEndAction(() -> {
+                    if (!busy && statusToast != null) {
+                        statusToast.setVisibility(View.GONE);
+                    }
+                }).start();
+    }
+
+    /** 供内嵌代理面板调用：展示一条底部悬浮提示（上游 v2.2.5）。 */
+    public void showStatusToast(String text, StatusTone resultTone) {
+        message = text;
+        tone = resultTone;
+        statusNonce++;
+        renderBanner();
+        renderStatusToast(true);
+    }
+
     private void renderBanner() {
-        if (banner == null) {
+        if (banner == null || banner.getParent() == null) {
             return;
         }
         banner.removeAllViews();
@@ -1763,12 +1909,15 @@ public class MainActivity extends Activity {
         busy = value;
         renderTransport();
         renderGameCard();
+        renderStatusToast(!value);
     }
 
     private void showMessage(String text, StatusTone resultTone) {
         message = text;
         tone = resultTone;
+        statusNonce++;
         renderBanner();
+        renderStatusToast(true);
     }
 
     @Override
@@ -1855,13 +2004,18 @@ public class MainActivity extends Activity {
     }
 
     private void refreshState(boolean updateMessage) {
+        boolean prevSubmitted = submittedCurrent;
+        boolean prevUnconfirmed = unconfirmedCurrent;
+        String prevMessage = message;
         if (current == null) {
             detectedGameId = null;
             submittedCurrent = false;
             unconfirmedCurrent = false;
             safAuthorized = false;
             if (updateMessage && !busy) {
-                showMessage("请先选择目标网易游戏。", StatusTone.NEUTRAL);
+                message = "请先选择目标网易游戏。";
+                tone = StatusTone.NEUTRAL;
+                renderBanner();
             }
             return;
         }
@@ -1889,19 +2043,42 @@ public class MainActivity extends Activity {
             return;
         }
         String gameName = current.label();
+        String newText;
+        StatusTone newTone;
         if (submittedCurrent) {
-            showMessage("准备完成，回「" + gameName + "」点「切换账号」重登即可。", StatusTone.SUCCESS);
+            newText = "准备完成，回「" + gameName + "」点「切换账号」重登即可。";
+            newTone = StatusTone.SUCCESS;
         } else if (unconfirmedCurrent) {
-            showMessage("请求已发送（无独立回调），回「" + gameName + "」点「切换账号」重登核对即可。",
-                    StatusTone.WARNING);
+            newText = "请求已发送（无独立回调），回「" + gameName + "」点「切换账号」重登核对即可。";
+            newTone = StatusTone.WARNING;
         } else if ("failed".equals(state)) {
             String lastError = prefs.getString(BridgePrefs.KEY_LAST_ERROR,
                     "操作未完成，请重试。");
-            showMessage(lastError, StatusTone.ERROR);
+            newText = lastError;
+            newTone = StatusTone.ERROR;
         } else if ("preparing".equals(state)) {
-            showMessage("操作未完成；若已离开网页，请关闭网页后重试。", StatusTone.WARNING);
+            newText = "操作未完成；若已离开网页，请关闭网页后重试。";
+            newTone = StatusTone.WARNING;
         } else {
-            showMessage("先在「" + gameName + "」登录账号，再点下方按钮一键准备。", StatusTone.NEUTRAL);
+            newText = "先在「" + gameName + "」登录账号，再点下方按钮一键准备。";
+            newTone = StatusTone.NEUTRAL;
+        }
+        if (newText == null) {
+            newText = "";
+        }
+        boolean changed = !newText.equals(prevMessage) || newTone != tone;
+        boolean classicTransition = changed && ((submittedCurrent && !prevSubmitted)
+                || (unconfirmedCurrent && !prevUnconfirmed) || newTone == StatusTone.ERROR);
+        if (changed) {
+            message = newText;
+            tone = newTone;
+            if (classicTransition) {
+                statusNonce++;
+            }
+            renderBanner();
+            if (classicTransition) {
+                renderStatusToast(true);
+            }
         }
     }
 

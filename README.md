@@ -1,6 +1,6 @@
 # 网易iOS登录 · NetEase Android Login iOS
 
-> 本项目移植并持续同步上游 [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star**；
+> 本项目移植并持续同步上游 [`Naptila/nodus-ios`](https://github.com/Naptila/nodus-ios)，欢迎去上游作者的项目点点 **Fork** 和 **Star**；
 
 在 Android 上用同一个网易账号登录官服游戏里的 iOS 角色。一个 APK 里装了三块功能，互相独立，用哪个开哪个：
 
@@ -35,10 +35,12 @@
 ### 渠道服 / 本地代理
 
 - 官服跨端：本机回环代理把目标游戏的请求转发到 `service.mkey.163.com`，按所选模式改写登录响应里的平台字段（安卓 `1` / iOS `2`）。
-- 11 家渠道：Apple ID（iOS，内置 36 款游戏支持）、iOS QQ（《决战！平安京》等按配置启用）、华为、荣耀、哔哩哔哩、应用宝（微信 / QQ）、OPPO、vivo、九游 / UC、4399。支持扫码、本机 QQ 一键授权、内置网页、Apple ID 授权和短信验证码登录。
+- 11 家渠道：Apple ID（iOS，内置 36 款游戏支持）、iOS QQ（《决战！平安京》等按配置启用）、华为、荣耀、哔哩哔哩、应用宝（微信 / QQ）、OPPO、vivo、九游 / UC、4399。支持扫码、本机 QQ 一键授权、内置网页、Apple ID 授权和短信验证码登录。OPPO 扫码内置滑块与二次安全校验，九游 / UC 短信登录支持二次安全验证弹窗。
 - 多账号：同一「游戏 × 渠道」可保存多个账号，随时切换或删除；凭证可实网检测与一键续期，过期会明确提示。
-- 渠道目录：内置 49 款游戏，启动时静默同步自有仓库的审核版配置。
-- 可选悬浮窗：代理运行时挂在屏幕边缘，可切官服 / 渠道服、选账号、打开主界面或停代理。
+- 扫码缓存：开启「记住账号」后，游戏内扫码登录过的第三方渠道账号会自动缓存（单游戏最多 10 条），30 天内联网检测可滚动续期；主界面与悬浮窗都能直接切到缓存账号免扫码直进。
+- 渠道目录：内置 49 款游戏，《明日之后》新增九游渠道；启动时静默同步自有仓库的审核版配置。
+- 可选悬浮窗：代理运行时挂在屏幕边缘，可切官服 / 渠道服 / 扫码缓存、选账号、打开主界面或停代理。
+- 操作反馈：底部悬浮提示条，显示当前结果，可点击关闭。
 - 日志：界面日志面板和 `Download/网易iOS登录/网易iOS登录.log`（每次启动覆盖）；崩溃另存同目录 `崩溃日志_yyyy_MM_dd_HH_mm_ss.log`。
 
 ### Xposed 模块
@@ -148,7 +150,7 @@ app/src/main/
 
 ## 致谢与许可
 
-- [`Naptila/netease-ios`](https://github.com/Naptila/netease-ios)：`bridge/`、`channel/`、`proxy/` 基于其 Java 移植，界面与图标也参考了上游设计；核心功能已对齐 v2.2.4（不含快手、233 乐园重写、果盘等未移植渠道）。
+- [`Naptila/nodus-ios`](https://github.com/Naptila/nodus-ios)：`bridge/`、`channel/`、`proxy/` 基于其 Java 移植，界面与图标也参考了上游设计；核心功能已对齐 v2.2.5（不含快手、233 乐园重写、果盘等未移植渠道）。
 - [`Naptila/netease-mumu`](https://github.com/Naptila/netease-mumu)：MuMu 伪装思路与两个固定常量（`netease.mumu2_free_dev`、`V417IR`）。
 - 本项目为 GPL-3.0 衍生作品，同样以 GPL-3.0 发布，见 [LICENSE](LICENSE)。分发修改版本时需保留原始版权声明并开源。
 

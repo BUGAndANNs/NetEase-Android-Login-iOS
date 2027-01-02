@@ -2,6 +2,7 @@ package cn.ratwl.androidloginios.ui;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -30,6 +31,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -47,6 +49,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.json.JSONObject;
+
 import cn.ratwl.androidloginios.ModuleInfo;
 import cn.ratwl.androidloginios.R;
 import cn.ratwl.androidloginios.bridge.GameSpec;
@@ -61,6 +65,7 @@ import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelVerifyResult;
 import cn.ratwl.androidloginios.channel.ChannelModels.QrPollResult;
 import cn.ratwl.androidloginios.channel.ChannelModels.QrStartResult;
+import cn.ratwl.androidloginios.channel.ChannelModels.SavedQrChannelAccount;
 import cn.ratwl.androidloginios.channel.ChannelSessionManager;
 import cn.ratwl.androidloginios.channel.ChannelStore;
 import cn.ratwl.androidloginios.channel.GameChannelCatalog;
@@ -77,6 +82,7 @@ import cn.ratwl.androidloginios.proxy.MpayProxyService;
 import cn.ratwl.androidloginios.proxy.ProxyLog;
 import cn.ratwl.androidloginios.proxy.ProxyModes;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ActiveProxyTarget;
+import cn.ratwl.androidloginios.proxy.SavedQrRenewal;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyRuntimeState;
 import cn.ratwl.androidloginios.proxy.ProxyModes.ProxyTargetMode;
 
@@ -120,6 +126,11 @@ public class ProxyFragment extends android.app.Fragment {
     private ChannelType expandedSubAccountsChannel;
     /** 凭证实网检测中的渠道（对齐上游 v2.2.2）。 */
     private ChannelType verifyingChannel;
+
+    /** 扫码缓存（上游 v2.2.5）：单游戏多号列表、展开态与检测中的记录 id。 */
+    private final List<SavedQrChannelAccount> savedQrAccounts = new ArrayList<>();
+    private boolean savedQrExpanded;
+    private String verifyingSavedQrId;
     /** 检测为已过期的渠道集合（对齐上游 v2.2.2）。 */
     private final java.util.Set<ChannelType> expiredChannels = new java.util.HashSet<>();
 
@@ -130,6 +141,7 @@ public class ProxyFragment extends android.app.Fragment {
     private LinearLayout banner;
     private LinearLayout officialBox;
     private LinearLayout channelBox;
+    private LinearLayout savedQrBox;
     private LinearLayout rememberRow;
     private ToggleView proxyPersistToggle;
     private LinearLayout overlayRow;
@@ -167,6 +179,11 @@ public class ProxyFragment extends android.app.Fragment {
         TextView webButton;
         TextView appButton;
         LinearLayout actionBox;
+        FrameLayout qrHolder;
+        LinearLayout oppoSlot;
+        WebView oppoCaptchaView;
+        Dialog oppoVerifyDialog;
+        boolean oppoStepBusy;
         String webUrl;
         String appAuthUrl;
         String appAuthLabel;
@@ -230,7 +247,7 @@ public class ProxyFragment extends android.app.Fragment {
         }
         // 悬浮窗切换过模式且代理已停止时，仍与持久化选择保持一致
         ProxyTargetMode remembered = ProxyTargetMode.fromId(
-                prefs.getString(PREFIX_MODE + current.packageName(), null));
+                prefs.getString(PREFIX_MODE + current.packageName(), null), savedQrAccounts);
         if (!proxyMode.id().equals(remembered.id())) {
             proxyMode = remembered;
             focusedChannel = selectedChannel();
@@ -358,9 +375,8 @@ public class ProxyFragment extends android.app.Fragment {
         // 随宿主主界面的 ScrollView 滚动：这里只输出代理面板内容（顶部游戏卡与三段切换由 MainActivity 提供）
         LinearLayout content = UiKit.column(getActivity());
 
+        // 状态反馈改用宿主底部悬浮提示条（上游 v2.2.5），顶部横幅不再占位
         banner = UiKit.column(getActivity());
-        content.addView(banner, UiKit.matchWrap());
-        content.addView(UiKit.spacer(getActivity(), 12));
         content.addView(buildModeCard(), UiKit.matchWrap());
         content.addView(UiKit.spacer(getActivity(), 12));
         content.addView(buildChannelCard(), UiKit.matchWrap());
@@ -403,7 +419,7 @@ public class ProxyFragment extends android.app.Fragment {
                 UiKit.dp(ctx, 8), UiKit.dp(ctx, 8));
         LinearLayout rememberInfo = UiKit.column(ctx);
         rememberInfo.addView(UiKit.text(ctx, "记住账号", 13f, p.text, true));
-        rememberInfo.addView(UiKit.text(ctx, "扫码登录时保留官服账号", 10.5f, p.textDim, false));
+        rememberInfo.addView(UiKit.text(ctx, "扫码登录时保留官服及渠道服账号", 10.5f, p.textDim, false));
         rememberRow.addView(rememberInfo, UiKit.weightedWrap(1f));
         proxyPersistToggle = new ToggleView(ctx, p, proxyQrPersist);
         proxyPersistToggle.setOnCheckedChange(new ToggleView.OnCheckedChange() {
@@ -504,6 +520,11 @@ public class ProxyFragment extends android.app.Fragment {
         card.setPadding(pad, pad, pad, pad);
         channelBox = UiKit.column(ctx);
         card.addView(channelBox, UiKit.matchWrap());
+        savedQrBox = UiKit.column(ctx);
+        savedQrBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams savedLp = UiKit.matchWrap();
+        savedLp.topMargin = UiKit.dp(ctx, 14);
+        card.addView(savedQrBox, savedLp);
         return card;
     }
 
@@ -675,7 +696,7 @@ public class ProxyFragment extends android.app.Fragment {
     }
 
     private void renderBanner() {
-        if (banner == null) {
+        if (banner == null || banner.getParent() == null) {
             return;
         }
         banner.removeAllViews();
@@ -711,6 +732,7 @@ public class ProxyFragment extends android.app.Fragment {
                 proxyMode == ProxyTargetMode.OFFICIAL_IOS), iosLp);
 
         renderRememberAndModeHint();
+        renderSavedQrSection();
 
         channelBox.removeAllViews();
         if (current == null) {
@@ -780,6 +802,191 @@ public class ProxyFragment extends android.app.Fragment {
                     summary != null ? summary : new ChannelAccountSummary(detail, false)),
                     UiKit.matchWrap());
         }
+    }
+
+    /** 扫码缓存区（上游 v2.2.5 SavedQrAccountsSection）：默认收起，激活或展开后列出全部缓存账号。 */
+    private void renderSavedQrSection() {
+        if (savedQrBox == null) {
+            return;
+        }
+        savedQrBox.removeAllViews();
+        if (savedQrAccounts.isEmpty()) {
+            savedQrBox.setVisibility(View.GONE);
+            return;
+        }
+        savedQrBox.setVisibility(View.VISIBLE);
+        final Context ctx = getActivity();
+        final String activeId = proxyMode instanceof ProxyTargetMode.SavedQr
+                ? ((ProxyTargetMode.SavedQr) proxyMode).recordId : null;
+        if (activeId != null) {
+            savedQrExpanded = true;
+        }
+        SavedQrChannelAccount activeAcct = null;
+        for (SavedQrChannelAccount a : savedQrAccounts) {
+            if (activeId != null && activeId.equals(a.id)) {
+                activeAcct = a;
+                break;
+            }
+        }
+
+        LinearLayout panel = UiKit.column(ctx);
+        panel.setBackground(UiKit.stroked(ctx, colorWithAlpha(p.cardAlt, p.dark ? 0x6B : 0x80),
+                activeAcct != null ? p.primary : p.outline, 16f, 1f));
+
+        LinearLayout header = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+        header.setPadding(UiKit.dp(ctx, 13), UiKit.dp(ctx, 10), UiKit.dp(ctx, 13), UiKit.dp(ctx, 10));
+        ImageView icon = new ImageView(ctx);
+        icon.setImageResource(R.drawable.ic_qr_code);
+        icon.setColorFilter(activeAcct != null ? p.primary : p.textDim);
+        header.addView(icon, new LinearLayout.LayoutParams(UiKit.dp(ctx, 16), UiKit.dp(ctx, 16)));
+        TextView title = UiKit.text(ctx,
+                activeAcct != null ? "扫码缓存 · " + activeAcct.displayLabel : "扫码缓存",
+                13f, activeAcct != null ? p.primary : p.text, true);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleLp = UiKit.weightedWrap(1f);
+        titleLp.leftMargin = UiKit.dp(ctx, 8);
+        header.addView(title, titleLp);
+        TextView count = UiKit.text(ctx, String.valueOf(savedQrAccounts.size()), 11f, p.textDim, false);
+        LinearLayout.LayoutParams countLp = UiKit.wrapWrap();
+        countLp.leftMargin = UiKit.dp(ctx, 8);
+        countLp.rightMargin = UiKit.dp(ctx, 6);
+        header.addView(count, countLp);
+        ImageView chevron = new ImageView(ctx);
+        chevron.setImageResource(R.drawable.ic_chevron_down);
+        chevron.setColorFilter(p.textDim);
+        chevron.setRotation(savedQrExpanded ? 180f : 0f);
+        header.addView(chevron, new LinearLayout.LayoutParams(UiKit.dp(ctx, 16), UiKit.dp(ctx, 16)));
+        header.setOnClickListener(v -> {
+            savedQrExpanded = !savedQrExpanded;
+            renderSavedQrSection();
+        });
+        panel.addView(header, UiKit.matchWrap());
+
+        if (savedQrExpanded) {
+            View divider = new View(ctx);
+            divider.setBackgroundColor(colorWithAlpha(p.outline, 0x99));
+            panel.addView(divider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, UiKit.dp(ctx, 1))));
+            final long nowMs = System.currentTimeMillis();
+            final boolean verifyBusy = verifyingChannel != null || verifyingSavedQrId != null;
+            for (final SavedQrChannelAccount acct : savedQrAccounts) {
+                panel.addView(buildSavedQrRow(acct, activeId, verifyBusy, nowMs), UiKit.matchWrap());
+            }
+        }
+        savedQrBox.addView(panel, UiKit.matchWrap());
+    }
+
+    private View buildSavedQrRow(final SavedQrChannelAccount acct, String activeId,
+                                 boolean verifyBusy, long nowMs) {
+        final Context ctx = getActivity();
+        final boolean isCurrent = acct.id != null && acct.id.equals(activeId);
+        final boolean isVerifying = acct.id != null && acct.id.equals(verifyingSavedQrId);
+        String[] badge = savedQrStatusBadge(acct, nowMs);
+        String statusBadge = badge[0];
+        boolean expiredBadge = "1".equals(badge[1]);
+
+        LinearLayout row = UiKit.row(ctx, Gravity.CENTER_VERTICAL);
+        row.setBackgroundColor(isCurrent
+                ? colorWithAlpha(p.primary, p.dark ? 0x29 : 0x17) : Color.TRANSPARENT);
+        row.setPadding(UiKit.dp(ctx, 13), UiKit.dp(ctx, 7), UiKit.dp(ctx, 6), UiKit.dp(ctx, 7));
+        row.setOnClickListener(v -> {
+            String label = acct.displayLabel == null ? "" : acct.displayLabel;
+            selectProxyMode(new ProxyTargetMode.SavedQr(acct.id, acct.loginChannel, label));
+        });
+
+        TextView check = UiKit.text(ctx, isCurrent ? "✓" : "", 12f, p.primary, true);
+        check.setGravity(Gravity.CENTER);
+        row.addView(check, new LinearLayout.LayoutParams(UiKit.dp(ctx, 16),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView labelView = UiKit.text(ctx, acct.displayLabel == null ? "" : acct.displayLabel,
+                13.5f, isCurrent ? p.primary : p.text, isCurrent);
+        labelView.setSingleLine(true);
+        labelView.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(labelView, UiKit.weightedWrap(1f));
+
+        if (!statusBadge.isEmpty()) {
+            TextView badgeView = UiKit.text(ctx, statusBadge, 11f,
+                    expiredBadge ? p.warn : p.textDim, false);
+            LinearLayout.LayoutParams badgeLp = UiKit.wrapWrap();
+            badgeLp.leftMargin = UiKit.dp(ctx, 8);
+            row.addView(badgeView, badgeLp);
+        }
+
+        // 检测并续期
+        TextView verify = UiKit.text(ctx, isVerifying ? "…" : "↻", 15f,
+                expiredBadge ? p.warn : colorWithAlpha(p.textDim, 0xC7), true);
+        verify.setGravity(Gravity.CENTER);
+        verify.setContentDescription("检测并续期");
+        verify.setAlpha(verifyBusy ? 0.45f : 1f);
+        LinearLayout.LayoutParams verifyLp = new LinearLayout.LayoutParams(
+                UiKit.dp(ctx, 30), UiKit.dp(ctx, 30));
+        verifyLp.leftMargin = UiKit.dp(ctx, 6);
+        verify.setOnClickListener(v -> {
+            if (verifyingChannel != null || verifyingSavedQrId != null) {
+                return;
+            }
+            verifySavedQrAccount(acct.id);
+        });
+        row.addView(verify, verifyLp);
+
+        // 移除
+        ImageView remove = new ImageView(ctx);
+        remove.setImageResource(R.drawable.ic_delete);
+        remove.setColorFilter(colorWithAlpha(p.textDim, 0xC7));
+        remove.setContentDescription("移除扫码缓存");
+        remove.setOnClickListener(v -> confirmRemoveSavedQr(acct));
+        row.addView(remove, new LinearLayout.LayoutParams(UiKit.dp(ctx, 28), UiKit.dp(ctx, 28)));
+        return row;
+    }
+
+    private static String[] savedQrStatusBadge(SavedQrChannelAccount acct, long nowMs) {
+        long effectiveExp = Math.max(acct.expiresAt,
+                acct.hasRefreshToken ? acct.refreshExpiresAt : 0L);
+        if (acct.invalidated) {
+            return new String[]{"已失效", "1"};
+        }
+        if (effectiveExp > 0L) {
+            long remainingMs = effectiveExp - nowMs;
+            if (remainingMs <= 0L) {
+                return new String[]{"已过期", "1"};
+            }
+            if (remainingMs < 3_600_000L) {
+                long mins = Math.max(1L, (remainingMs + 59_999L) / 60_000L);
+                return new String[]{"剩" + mins + "分", "0"};
+            }
+            if (remainingMs < 86_400_000L) {
+                return new String[]{"剩" + (remainingMs / 3_600_000L) + "小时", "0"};
+            }
+            long days = remainingMs / 86_400_000L;
+            long hours = (remainingMs % 86_400_000L) / 3_600_000L;
+            String text;
+            if (days >= 4L) {
+                text = "剩" + days + "天";
+            } else if (hours > 0L) {
+                text = "剩" + days + "天" + hours + "时";
+            } else {
+                text = "剩" + days + "天";
+            }
+            return new String[]{text, "0"};
+        }
+        long ageHours = acct.savedAt > 0L
+                ? Math.max(0L, nowMs - acct.savedAt) / 3_600_000L : 0L;
+        boolean likelyExpired = acct.savedAt > 0L && ageHours >= 72L;
+        String label;
+        if (acct.savedAt <= 0L) {
+            label = "";
+        } else if (likelyExpired) {
+            label = "可能已过期";
+        } else if (ageHours < 1L) {
+            label = "刚刚";
+        } else if (ageHours < 24L) {
+            label = ageHours + "小时前";
+        } else {
+            label = (ageHours / 24L) + "天前";
+        }
+        return new String[]{label, likelyExpired ? "1" : "0"};
     }
 
     /** 渠道服区块标题行：标题 + 副标题 + 已登数量。 */
@@ -1569,15 +1776,21 @@ public class ProxyFragment extends android.app.Fragment {
             proxyPersistToggle.setChecked(proxyQrPersist);
         }
         boolean armed = false;
+        ProxyTargetMode.SavedQr savedQrMode = proxyMode instanceof ProxyTargetMode.SavedQr
+                ? (ProxyTargetMode.SavedQr) proxyMode : null;
         if (selected != null) {
             ChannelAccountSummary summary = accounts.get(selected);
             armed = summary != null && summary.loggedIn;
+        } else if (savedQrMode != null) {
+            armed = true;
         }
         String text;
-        if (armed) {
+        if (selected != null && armed) {
             text = "当前模式：" + selected.displayName + "（游戏内点「扫码登录」自动登录）";
         } else if (selected != null) {
             text = "已选「" + selected.displayName + "」，请先在下方登录账号。";
+        } else if (savedQrMode != null) {
+            text = savedQrMode.label + "（游戏内点「扫码登录」自动登录）";
         } else if (proxyMode == ProxyTargetMode.OFFICIAL_IOS) {
             text = "当前模式：iOS 官服";
         } else {
@@ -1665,6 +1878,9 @@ public class ProxyFragment extends android.app.Fragment {
         message = text;
         tone = resultTone;
         renderBanner();
+        if (getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).showStatusToast(text, resultTone);
+        }
     }
 
     private void toast(String text) {
@@ -1677,8 +1893,12 @@ public class ProxyFragment extends android.app.Fragment {
         if (current == null) {
             return;
         }
+        savedQrAccounts.clear();
+        savedQrAccounts.addAll(ChannelStore.listSavedQrAccounts(getActivity(),
+                GameChannelCatalog.resolveGameIdForPackage(getActivity(),
+                        current.packageName(), inspection == null ? null : inspection.detectedGameId)));
         String id = prefs.getString(PREFIX_MODE + current.packageName(), null);
-        proxyMode = ProxyTargetMode.fromId(id);
+        proxyMode = ProxyTargetMode.fromId(id, savedQrAccounts);
         focusedChannel = selectedChannel();
     }
 
@@ -1714,6 +1934,8 @@ public class ProxyFragment extends android.app.Fragment {
                     for (ChannelType ch : channels) {
                         summaries.put(ch, ChannelStore.summarizeAccount(appCtx, gameKey, ch));
                     }
+                    final List<SavedQrChannelAccount> savedQr =
+                            ChannelStore.listSavedQrAccounts(appCtx, gameKey);
                     main.post(new Runnable() {
                         @Override
                         public void run() {
@@ -1726,6 +1948,26 @@ public class ProxyFragment extends android.app.Fragment {
                             supportedChannels.addAll(channels);
                             accounts.clear();
                             accounts.putAll(summaries);
+                            savedQrAccounts.clear();
+                            savedQrAccounts.addAll(savedQr);
+                            if (proxyMode instanceof ProxyTargetMode.SavedQr) {
+                                ProxyTargetMode.SavedQr cur = (ProxyTargetMode.SavedQr) proxyMode;
+                                SavedQrChannelAccount match = null;
+                                for (SavedQrChannelAccount a : savedQr) {
+                                    if (a.id.equals(cur.recordId)) {
+                                        match = a;
+                                        break;
+                                    }
+                                }
+                                if (match != null) {
+                                    proxyMode = new ProxyTargetMode.SavedQr(
+                                            match.id, match.loginChannel, match.displayLabel);
+                                } else {
+                                    proxyMode = ProxyTargetMode.OFFICIAL_ANDROID;
+                                    prefs.edit().putString(PREFIX_MODE + pkg,
+                                            proxyMode.id()).apply();
+                                }
+                            }
                             inspecting = false;
                             renderAll();
                             String uri = result != null ? result.primaryDeepLinkUri() : null;
@@ -1791,6 +2033,8 @@ public class ProxyFragment extends android.app.Fragment {
         for (ChannelType ch : supportedChannels) {
             accounts.put(ch, ChannelStore.summarizeAccount(getActivity(), gameKey, ch));
         }
+        savedQrAccounts.clear();
+        savedQrAccounts.addAll(ChannelStore.listSavedQrAccounts(getActivity(), gameKey));
     }
 
     // ==================================================================
@@ -1821,8 +2065,133 @@ public class ProxyFragment extends android.app.Fragment {
         if (target != null) {
             MpayProxyService.updateTargetIfRunning(getActivity(), target);
         }
+        if (mode instanceof ProxyTargetMode.SavedQr) {
+            String label = ((ProxyTargetMode.SavedQr) mode).label;
+            ProxyRuntimeState state = MpayProxyService.getRuntimeState();
+            boolean running = state != null && state.running;
+            String hint = running
+                    ? "已切换为「" + label + "」：回游戏点「扫码登录」即可免扫码直进（如已过期请切回官服重扫）。"
+                    : "已切换为「" + label + "」，冷启游戏后点「扫码登录」即可免扫码直进。";
+            showMessage(hint, StatusTone.SUCCESS);
+            return;
+        }
         showMessage("已切换为「" + mode.displayName() + "」模式；强停目标游戏后冷启即可生效。",
                 StatusTone.SUCCESS);
+    }
+
+    /** 实网检测并滚动续期扫码缓存账号（上游 v2.2.5 verifySavedQrAccount）。 */
+    private void verifySavedQrAccount(final String recordId) {
+        if (verifyingChannel != null || verifyingSavedQrId != null) {
+            return;
+        }
+        if (current == null) {
+            showMessage("请先选择目标游戏。", StatusTone.WARNING);
+            return;
+        }
+        final String pkg = current.packageName();
+        SavedQrChannelAccount target = null;
+        for (SavedQrChannelAccount a : savedQrAccounts) {
+            if (a.id.equals(recordId)) {
+                target = a;
+                break;
+            }
+        }
+        if (target == null) {
+            return;
+        }
+        final String gameKey = resolveCurrentGameKey();
+        if (gameKey == null || gameKey.isEmpty()) {
+            return;
+        }
+        final SavedQrChannelAccount targetAcct = target;
+        verifyingSavedQrId = recordId;
+        renderModes();
+        showMessage("正在检测并续期「" + target.displayLabel + "」...", StatusTone.NEUTRAL);
+        final Context appCtx = getActivity().getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final ChannelVerifyResult result = SavedQrRenewal.verifyAndRefresh(
+                        appCtx, pkg, gameKey, recordId);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        verifyingSavedQrId = null;
+                        if (current == null || !pkg.equals(current.packageName())) {
+                            return;
+                        }
+                        refreshAccountStatus();
+                        renderModes();
+                        String label = targetAcct.displayLabel;
+                        if (result == null) {
+                            showMessage("「" + label + "」检测失败。", StatusTone.WARNING);
+                            return;
+                        }
+                        switch (result.kind) {
+                            case VALID:
+                                ActiveProxyTarget target = buildActiveProxyTarget();
+                                if (target != null) {
+                                    MpayProxyService.updateTargetIfRunning(getActivity(), target);
+                                }
+                                showMessage("「" + label + "」凭证有效，已滚动续期。",
+                                        StatusTone.SUCCESS);
+                                break;
+                            case EXPIRED:
+                                showMessage("「" + label + "」"
+                                        + (result.message == null ? "凭证已过期" : result.message)
+                                        + "。", StatusTone.WARNING);
+                                break;
+                            default:
+                                showMessage("「" + label + "」检测失败："
+                                        + (result.message == null ? "网络异常" : result.message)
+                                        + "。", StatusTone.WARNING);
+                                break;
+                        }
+                    }
+                });
+            }
+        }, "VerifySavedQr").start();
+    }
+
+    /** 移除扫码缓存（上游 v2.2.5 removeSavedQrAccount）。 */
+    private void removeSavedQrAccount(final String recordId) {
+        if (current == null) {
+            return;
+        }
+        final String gameKey = resolveCurrentGameKey();
+        if (gameKey == null || gameKey.isEmpty()) {
+            return;
+        }
+        boolean removed = ChannelStore.removeSavedQrAccount(getActivity(), gameKey, recordId);
+        if (!removed) {
+            return;
+        }
+        if (proxyMode instanceof ProxyTargetMode.SavedQr
+                && recordId.equals(((ProxyTargetMode.SavedQr) proxyMode).recordId)) {
+            proxyMode = ProxyTargetMode.OFFICIAL_ANDROID;
+            prefs.edit().putString(PREFIX_MODE + current.packageName(), proxyMode.id()).apply();
+        }
+        refreshAccountStatus();
+        renderModes();
+        renderStatus();
+        ActiveProxyTarget target = buildActiveProxyTarget();
+        if (target != null) {
+            MpayProxyService.updateTargetIfRunning(getActivity(), target);
+        }
+        showMessage("已移除该条扫码缓存。", StatusTone.NEUTRAL);
+    }
+
+    private void confirmRemoveSavedQr(final SavedQrChannelAccount acct) {
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || acct == null) {
+            return;
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle("移除扫码缓存")
+                .setMessage("确定移除「" + acct.displayLabel + "」吗？移除后如需登录该渠道需重新扫码。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("移除", (d, w) -> removeSavedQrAccount(acct.id))
+                .show();
     }
 
     private void startChannelLogin(ChannelType channel) {
@@ -2092,6 +2461,14 @@ public class ProxyFragment extends android.app.Fragment {
                 UiKit.dp(ctx, 228), UiKit.dp(ctx, 228));
         holderLp.topMargin = UiKit.dp(ctx, 12);
         root.addView(holder, holderLp);
+        ui.qrHolder = holder;
+
+        // OPPO 滑块验证容器（上游 v2.2.5）：触发风控时替换二维码区域
+        ui.oppoSlot = UiKit.column(ctx);
+        ui.oppoSlot.setVisibility(View.GONE);
+        LinearLayout.LayoutParams oppoLp = UiKit.matchWrap();
+        oppoLp.topMargin = UiKit.dp(ctx, 12);
+        root.addView(ui.oppoSlot, oppoLp);
 
         ui.progress = new ProgressBar(ctx);
         ui.progress.setIndeterminate(true);
@@ -2228,6 +2605,8 @@ public class ProxyFragment extends android.app.Fragment {
         dialog.setOnDismissListener(d -> {
             qrPolling = false;
             qrSeq++;
+            clearOppoCaptcha(ui);
+            dismissOppoVerify(ui);
             if (qrCancelOnDismiss && qrChannel != null && qrGameKey != null
                     && !qrGameKey.isEmpty()) {
                 ChannelSessionManager.cancelQr(qrGameKey, qrChannel);
@@ -2256,6 +2635,9 @@ public class ProxyFragment extends android.app.Fragment {
         qrPolling = false;
         final int seq = ++qrSeq;
         ui.seq = seq;
+        ui.oppoStepBusy = false;
+        clearOppoCaptcha(ui);
+        dismissOppoVerify(ui);
         ui.webUrl = null;
         ui.appAuthUrl = null;
         ui.appAuthLabel = null;
@@ -2361,8 +2743,11 @@ public class ProxyFragment extends android.app.Fragment {
                                 final ChannelConfig config, final String gameKey,
                                 final int seq) {
         qrPolling = true;
-        final long interval = (channel == ChannelType.MYAPP
-                || channel == ChannelType.MYAPP_QQ || channel == ChannelType.IOS_QQ) ? 1200L : 1800L;
+        final long interval = (channel == ChannelType.HUAWEI || channel == ChannelType.HONOR)
+                ? 600L
+                : ((channel == ChannelType.MYAPP
+                        || channel == ChannelType.MYAPP_QQ || channel == ChannelType.IOS_QQ)
+                        ? 1200L : 1800L);
         final Context appCtx = getActivity().getApplicationContext();
         final Context ctx = getActivity();
         new Thread(new Runnable() {
@@ -2387,8 +2772,45 @@ public class ProxyFragment extends android.app.Fragment {
                     if (poll == null) {
                         continue;
                     }
+                    final QrPollResult fpoll = poll;
                     final QrPollResult.Kind kind = poll.kind;
                     final String text = poll.message == null ? "" : poll.message;
+                    if (kind == QrPollResult.Kind.NEED_CAPTCHA) {
+                        qrPolling = false;
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (qrDialog != ui.dialog || ui.seq != seq
+                                        || getActivity() == null
+                                        || getActivity().isFinishing()
+                                        || getActivity().isDestroyed()) {
+                                    return;
+                                }
+                                showOppoCaptcha(ui, channel, config, gameKey, seq,
+                                        fpoll.captchaDomain, fpoll.captchaAppId,
+                                        fpoll.message, fpoll.tip);
+                            }
+                        });
+                        break;
+                    }
+                    if (kind == QrPollResult.Kind.NEED_VERIFY) {
+                        qrPolling = false;
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (qrDialog != ui.dialog || ui.seq != seq
+                                        || getActivity() == null
+                                        || getActivity().isFinishing()
+                                        || getActivity().isDestroyed()) {
+                                    return;
+                                }
+                                clearOppoCaptcha(ui);
+                                showOppoVerifyStep(ui, channel, config, gameKey, seq,
+                                        fpoll.verifyUrl, fpoll.verifyOrigin, fpoll.message, fpoll.tip);
+                            }
+                        });
+                        break;
+                    }
                     if (kind == QrPollResult.Kind.SUCCESS) {
                         qrPolling = false;
                         main.post(new Runnable() {
@@ -2475,6 +2897,220 @@ public class ProxyFragment extends android.app.Fragment {
                 }
             }
         }, "QrPoll").start();
+    }
+
+    // ---- OPPO 扫码风控：滑块与二次安全校验（上游 v2.2.5） ----
+
+    private void clearOppoCaptcha(QrDialogUi ui) {
+        if (ui == null) {
+            return;
+        }
+        if (ui.oppoCaptchaView != null) {
+            ChannelWebAuthDialog.destroyWebView(ui.oppoCaptchaView);
+            ui.oppoCaptchaView = null;
+        }
+        if (ui.oppoSlot != null) {
+            ui.oppoSlot.removeAllViews();
+            ui.oppoSlot.setVisibility(View.GONE);
+        }
+        if (ui.qrHolder != null) {
+            ui.qrHolder.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void dismissOppoVerify(QrDialogUi ui) {
+        if (ui == null) {
+            return;
+        }
+        Dialog d = ui.oppoVerifyDialog;
+        ui.oppoVerifyDialog = null;
+        if (d != null && d.isShowing()) {
+            try {
+                d.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void showOppoCaptcha(final QrDialogUi ui, final ChannelType channel,
+                                 final ChannelConfig config, final String gameKey,
+                                 final int seq, String domain, String appId,
+                                 String message, String tip) {
+        final Context ctx = getActivity();
+        if (ctx == null || ui.dialog == null || !ui.dialog.isShowing()) {
+            return;
+        }
+        clearOppoCaptcha(ui);
+        if (tip != null && !tip.trim().isEmpty()) {
+            ui.tip.setText(tip);
+            ui.tip.setVisibility(View.VISIBLE);
+        }
+        setQrStatus(ui, message == null || message.trim().isEmpty()
+                ? "请完成滑块验证" : message, false);
+        if (ui.qrHolder != null) {
+            ui.qrHolder.setVisibility(View.GONE);
+        }
+        ui.oppoSlot.setVisibility(View.VISIBLE);
+        WebView wv = ChannelWebAuthDialog.buildOppoCaptchaWebView(ctx, domain, appId,
+                new ChannelWebAuthDialog.OppoCaptchaCallback() {
+                    @Override
+                    public void onSuccess(String token) {
+                        if (ui.dialog == null || !ui.dialog.isShowing() || ui.seq != seq) {
+                            return;
+                        }
+                        submitOppoStep(ui, channel, config, gameKey, seq,
+                                buildOppoCaptchaCode(token), "", "",
+                                "滑块已通过，正在完成 OPPO 登录…");
+                    }
+
+                    @Override
+                    public void onFail() {
+                        if (ui.dialog == null || !ui.dialog.isShowing() || ui.seq != seq) {
+                            return;
+                        }
+                        setQrStatus(ui, "滑块验证未通过，请重试", true);
+                    }
+
+                    @Override
+                    public void onLoadError(String errMsg) {
+                        if (ui.dialog == null || !ui.dialog.isShowing() || ui.seq != seq) {
+                            return;
+                        }
+                        clearOppoCaptcha(ui);
+                        setQrStatus(ui, errMsg + "，请改用下方「网页登录」", true);
+                    }
+                });
+        ui.oppoCaptchaView = wv;
+        ui.oppoSlot.addView(wv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 260)));
+    }
+
+    private static String buildOppoCaptchaCode(String token) {
+        try {
+            JSONObject resultJson = new JSONObject();
+            resultJson.put("ret", 0);
+            resultJson.put("ticket", token == null ? "" : token);
+            JSONObject code = new JSONObject();
+            code.put("success", true);
+            code.put("provider", "DINGXIANG");
+            code.put("result", resultJson.toString());
+            return code.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void showOppoVerifyStep(final QrDialogUi ui, final ChannelType channel,
+                                    final ChannelConfig config, final String gameKey,
+                                    final int seq, String verifyUrl, String verifyOrigin,
+                                    String message, String tip) {
+        final Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || ui.dialog == null
+                || !ui.dialog.isShowing()) {
+            return;
+        }
+        if (tip != null && !tip.trim().isEmpty()) {
+            ui.tip.setText(tip);
+            ui.tip.setVisibility(View.VISIBLE);
+        }
+        setQrStatus(ui, message == null || message.trim().isEmpty()
+                ? "请完成二次安全校验" : message, false);
+        ui.oppoVerifyDialog = ChannelWebAuthDialog.showOppoVerify(activity, p,
+                verifyUrl, verifyOrigin, new ChannelWebAuthDialog.OppoVerifyCallback() {
+                    @Override
+                    public void onSuccess(String ticket, String processToken) {
+                        ui.oppoVerifyDialog = null;
+                        if (ui.dialog == null || !ui.dialog.isShowing()
+                                || ui.seq != seq || getActivity() == null
+                                || getActivity().isFinishing() || getActivity().isDestroyed()) {
+                            return;
+                        }
+                        submitOppoStep(ui, channel, config, gameKey, seq, "",
+                                ticket, processToken, "二次验证已通过，正在完成 OPPO 登录…");
+                    }
+
+                    @Override
+                    public void onCancel() {
+                        ui.oppoVerifyDialog = null;
+                        if (ui.dialog == null || !ui.dialog.isShowing()
+                                || ui.seq != seq || getActivity() == null) {
+                            return;
+                        }
+                        setQrStatus(ui, "已取消二次安全校验，可重新扫码或改用「网页登录」", false);
+                    }
+                });
+    }
+
+    private void submitOppoStep(final QrDialogUi ui, final ChannelType channel,
+                                final ChannelConfig config, final String gameKey,
+                                final int seq, final String captchaCode,
+                                final String verifyTicket, final String verifyProcessToken,
+                                final String busyMsg) {
+        if (channel != ChannelType.OPPO || ui.oppoStepBusy) {
+            return;
+        }
+        ui.oppoStepBusy = true;
+        setQrStatus(ui, busyMsg, false);
+        final Context appCtx = getActivity().getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                QrPollResult res;
+                try {
+                    res = ChannelSessionManager.submitOppoQrStep(appCtx, gameKey, config,
+                            captchaCode, verifyTicket, verifyProcessToken);
+                } catch (Throwable t) {
+                    res = QrPollResult.error(t.getMessage() == null
+                            ? "提交验证异常" : t.getMessage());
+                }
+                final QrPollResult finalRes = res == null
+                        ? QrPollResult.error("提交验证异常") : res;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (qrDialog != ui.dialog || ui.seq != seq
+                                || getActivity() == null || getActivity().isFinishing()
+                                || getActivity().isDestroyed()) {
+                            return;
+                        }
+                        ui.oppoStepBusy = false;
+                        switch (finalRes.kind) {
+                            case SUCCESS:
+                                clearOppoCaptcha(ui);
+                                dismissOppoVerify(ui);
+                                setQrStatus(ui, "登录成功：" + finalRes.message, false);
+                                onChannelLoginSucceeded(channel, finalRes.message);
+                                dismissQrDialog(true);
+                                break;
+                            case NEED_CAPTCHA:
+                                dismissOppoVerify(ui);
+                                showOppoCaptcha(ui, channel, config, gameKey, seq,
+                                        finalRes.captchaDomain, finalRes.captchaAppId,
+                                        finalRes.message, finalRes.tip);
+                                break;
+                            case NEED_VERIFY:
+                                clearOppoCaptcha(ui);
+                                showOppoVerifyStep(ui, channel, config, gameKey, seq,
+                                        finalRes.verifyUrl, finalRes.verifyOrigin,
+                                        finalRes.message, finalRes.tip);
+                                break;
+                            case EXPIRED:
+                            case ERROR:
+                                clearOppoCaptcha(ui);
+                                dismissOppoVerify(ui);
+                                setQrStatus(ui, finalRes.message == null
+                                        ? "" : finalRes.message, true);
+                                break;
+                            default:
+                                clearOppoCaptcha(ui);
+                                dismissOppoVerify(ui);
+                                setQrStatus(ui, "OPPO 登录失败，请改用「网页登录」", true);
+                                break;
+                        }
+                    }
+                });
+            }
+        }, "OppoQrStep").start();
     }
 
     private void dismissQrDialog(boolean cancel) {

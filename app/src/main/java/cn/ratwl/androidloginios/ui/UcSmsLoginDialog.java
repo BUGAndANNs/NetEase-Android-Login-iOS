@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelConfig;
+import cn.ratwl.androidloginios.channel.ChannelModels.SmsSendResult;
 import cn.ratwl.androidloginios.channel.ChannelModels.UcAccountChoice;
 import cn.ratwl.androidloginios.channel.ChannelModels.UcLoginResult;
 import cn.ratwl.androidloginios.channel.provider.UcChannelProvider;
@@ -84,6 +85,8 @@ public final class UcSmsLoginDialog {
         Runnable ticker;
         String pendingTicket = "";
         String pendingMobile = "";
+        String pendingRecheckAction = "";
+        Dialog ucRecheckDialog;
 
         DialogUi(Activity activity, Palette p, String gameKey, ChannelConfig config, Listener listener) {
             this.activity = activity;
@@ -197,6 +200,13 @@ public final class UcSmsLoginDialog {
                 handler.removeCallbacksAndMessages(null);
                 ticker = null;
                 busy = false;
+                if (ucRecheckDialog != null && ucRecheckDialog.isShowing()) {
+                    try {
+                        ucRecheckDialog.dismiss();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                ucRecheckDialog = null;
             });
             UiKit.showDialogAdaptive(dialog);
             updateButtons();
@@ -325,41 +335,56 @@ public final class UcSmsLoginDialog {
             if (busy || countdown > 0) {
                 return;
             }
+            requestSendSms(null);
+        }
+
+        /** 发送验证码（上游 v2.2.5：返回 SmsSendResult，触发风控时弹出二次安全验证）。 */
+        private void requestSendSms(final String authCode) {
+            if (busy) {
+                return;
+            }
+            final boolean hasAuthCode = authCode != null && !authCode.trim().isEmpty();
+            if (!hasAuthCode && countdown > 0) {
+                return;
+            }
             final String mobile = phone.edit.getText().toString().trim();
             final String cc = country.edit.getText().toString().trim();
             busy = true;
             updateButtons();
-            setStatus("正在发送验证码…", false);
+            setStatus(hasAuthCode ? "验证通过，正在发送验证码…" : "正在发送验证码…", false);
             new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    try {
-                        UcChannelProvider.sendSms(appCtx, gameKey, config, mobile,
-                                cc.isEmpty() ? "86" : cc);
-                        handler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (!alive()) {
-                                    return;
-                                }
-                                busy = false;
-                                setStatus("验证码已发送，请查收短信", false);
-                                startCountdown();
+                    final SmsSendResult res = UcChannelProvider.sendSms(appCtx, gameKey, config,
+                            mobile, cc.isEmpty() ? "86" : cc, authCode);
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!alive()) {
+                                return;
                             }
-                        });
-                    } catch (final Throwable t) {
-                        handler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (!alive()) {
-                                    return;
-                                }
-                                busy = false;
-                                updateButtons();
-                                setStatus(textOf(t), true);
+                            busy = false;
+                            updateButtons();
+                            if (res == null) {
+                                setStatus("发送失败", true);
+                                return;
                             }
-                        });
-                    }
+                            switch (res.kind) {
+                                case SENT:
+                                    setStatus("验证码已发送，请查收短信", false);
+                                    startCountdown();
+                                    break;
+                                case NEED_RECHECK:
+                                    setStatus("触发九游安全验证，请在弹出的页面中完成验证…", false);
+                                    showUcRecheck("send_sms", res.authUrl);
+                                    break;
+                                default:
+                                    setStatus(res.message == null || res.message.trim().isEmpty()
+                                            ? "发送失败" : res.message, true);
+                                    break;
+                            }
+                        }
+                    });
                 }
             }, "UcSendSms").start();
         }
@@ -370,18 +395,32 @@ public final class UcSmsLoginDialog {
             }
             final String mobile = phone.edit.getText().toString().trim();
             final String code = sms.edit.getText().toString().trim();
+            if (mobile.isEmpty() || code.isEmpty()) {
+                return;
+            }
+            requestSubmitLogin(null);
+        }
+
+        /** 提交短信登录（上游 v2.2.5：支持携带二次安全验证返回的 authCode）。 */
+        private void requestSubmitLogin(final String authCode) {
+            if (busy) {
+                return;
+            }
+            final String mobile = phone.edit.getText().toString().trim();
+            final String code = sms.edit.getText().toString().trim();
             final String cc = country.edit.getText().toString().trim();
             if (mobile.isEmpty() || code.isEmpty()) {
                 return;
             }
+            final boolean hasAuthCode = authCode != null && !authCode.trim().isEmpty();
             busy = true;
             updateButtons();
-            setStatus("正在登录…", false);
+            setStatus(hasAuthCode ? "验证通过，正在登录…" : "正在登录…", false);
             new Thread(new Runnable() {
                 @Override
                 public void run() {
                     final UcLoginResult res = UcChannelProvider.loginBySms(
-                            appCtx, gameKey, config, mobile, code, cc);
+                            appCtx, gameKey, config, mobile, code, cc, null, null, authCode);
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -390,6 +429,43 @@ public final class UcSmsLoginDialog {
                     });
                 }
             }, "UcSmsLogin").start();
+        }
+
+        private void showUcRecheck(final String action, String authUrl) {
+            if (!alive()) {
+                return;
+            }
+            if (ucRecheckDialog != null && ucRecheckDialog.isShowing()) {
+                try {
+                    ucRecheckDialog.dismiss();
+                } catch (Throwable ignored) {
+                }
+            }
+            pendingRecheckAction = action == null ? "" : action;
+            ucRecheckDialog = ChannelWebAuthDialog.showUcRecheck(activity, p, authUrl,
+                    new ChannelWebAuthDialog.UcRecheckCallback() {
+                        @Override
+                        public void onSuccess(String authCode) {
+                            ucRecheckDialog = null;
+                            if (!alive()) {
+                                return;
+                            }
+                            if ("send_sms".equals(pendingRecheckAction)) {
+                                requestSendSms(authCode);
+                            } else {
+                                requestSubmitLogin(authCode);
+                            }
+                        }
+
+                        @Override
+                        public void onCancel() {
+                            ucRecheckDialog = null;
+                            if (!alive()) {
+                                return;
+                            }
+                            setStatus("已取消九游安全验证", false);
+                        }
+                    });
         }
 
         private void handleResult(UcLoginResult res) {
@@ -409,6 +485,11 @@ public final class UcSmsLoginDialog {
                     listener.onSuccess(nick);
                 }
                 dismiss();
+                return;
+            }
+            if (res.kind == UcLoginResult.Kind.NEED_RECHECK) {
+                setStatus("触发九游安全验证，请在弹出的页面中完成验证…", false);
+                showUcRecheck("login", res.authUrl);
                 return;
             }
             if (res.kind == UcLoginResult.Kind.NEED_SELECT_ACCOUNT) {
@@ -484,6 +565,9 @@ public final class UcSmsLoginDialog {
                                 dismiss();
                             } else if (res.kind == UcLoginResult.Kind.NEED_SELECT_ACCOUNT) {
                                 setStatus("该手机号下有多个九游账号，请选择一个", false);
+                            } else if (res.kind == UcLoginResult.Kind.NEED_RECHECK) {
+                                setStatus("触发九游安全验证，请在弹出的页面中完成验证…", false);
+                                showUcRecheck("login", res.authUrl);
                             } else {
                                 String msg = res.message == null || res.message.trim().isEmpty()
                                         ? "登录失败" : res.message;

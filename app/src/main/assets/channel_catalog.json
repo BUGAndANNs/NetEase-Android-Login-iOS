@@ -1,7 +1,7 @@
 {
   "version": "",
-  "config_version": 8,
-  "updated_at": "2026-12-30",
+  "config_version": 9,
+  "updated_at": "2027-01-01",
   "games": {
     "ba2": {
       "package": "com.netease.ms",
@@ -311,7 +311,7 @@
       "channels": {
         "nearme_vivo": {
           "package_name": "com.netease.mrzh.vivo",
-          "sdk_version": "4.7.2.0"
+          "sdk_version": "4.9.1.0"
         },
         "huawei": {
           "app_id": "100245697",
@@ -338,6 +338,14 @@
         "oppo": {
           "package_name": "com.netease.mrzh.nearme.gamecenter",
           "sdk_version": "6070105"
+        },
+        "uc_platform": {
+          "uc_game_id": 833255,
+          "login_channel": "uc_platform",
+          "app_channel": "allysdk.uc_platform",
+          "version_code": 766,
+          "version_name": "5.0.766",
+          "sdk_version": "9.7.8.0"
         },
         "apple": {
           "enabled": true

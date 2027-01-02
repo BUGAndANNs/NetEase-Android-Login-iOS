@@ -4,6 +4,7 @@ import android.content.Context;
 
 import org.json.JSONObject;
 
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -42,11 +43,22 @@ public final class HuaweiChannelProvider {
         final String qrToken;
         final String qrCode;
         Map<String, String> cookies;
+        final boolean done;
+        final String nick;
+        final long completedAt;
 
         PendingHuawei(String qrToken, String qrCode, Map<String, String> cookies) {
-            this.qrToken = qrToken;
-            this.qrCode = qrCode;
-            this.cookies = cookies;
+            this(qrToken, qrCode, cookies, false, "", 0L);
+        }
+
+        PendingHuawei(String qrToken, String qrCode, Map<String, String> cookies,
+                      boolean done, String nick, long completedAt) {
+            this.qrToken = qrToken == null ? "" : qrToken;
+            this.qrCode = qrCode == null ? "" : qrCode;
+            this.cookies = cookies == null ? new LinkedHashMap<String, String>() : cookies;
+            this.done = done;
+            this.nick = nick == null ? "" : nick;
+            this.completedAt = completedAt;
         }
     }
 
@@ -88,13 +100,18 @@ public final class HuaweiChannelProvider {
 
     private static HwPostResult hwPost(String url, String body, String contentType,
                                        Map<String, String> jar) throws Exception {
+        return hwPost(url, body, contentType, jar, 20000);
+    }
+
+    private static HwPostResult hwPost(String url, String body, String contentType,
+                                       Map<String, String> jar, int readTimeoutMs) throws Exception {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", contentType);
         headers.put("Authorization", String.valueOf(System.currentTimeMillis()));
         headers.put("User-Agent", UA);
         String ck = ChannelHttp.serializeCookies(jar);
         if (!isBlank(ck)) headers.put("Cookie", ck);
-        HttpResp resp = ChannelHttp.request(url + "&ctrID=" + ctrId(), "POST", headers, body, 15000, 20000);
+        HttpResp resp = ChannelHttp.request(url + "&ctrID=" + ctrId(), "POST", headers, body, 15000, readTimeoutMs);
         Map<String, String> merged = ChannelHttp.mergeSetCookies(jar, resp.setCookies);
         return new HwPostResult(resp, merged);
     }
@@ -122,16 +139,38 @@ public final class HuaweiChannelProvider {
     public static QrPollResult pollQr(Context context, String gameKey) throws Exception {
         PendingHuawei p = PENDING.get(gameKey);
         if (p == null) return QrPollResult.expired("请先生成二维码");
+        if (p.done && System.currentTimeMillis() - p.completedAt < 60000L) {
+            return QrPollResult.success(p.nick);
+        }
+        if (isBlank(p.qrToken)) {
+            PENDING.remove(gameKey);
+            return QrPollResult.expired("请先生成二维码");
+        }
         String url = QR_HOST + "/DimensionalCode/async?Version=" + VER
                 + "&cVersion=HwID_5.3.0.312&blackScreen=0&appBrand=HUAWEI";
-        HwPostResult post = hwPost(url,
-                "qrToken=" + ChannelHttp.quoteStrict(p.qrToken),
-                "application/x-www-form-urlencoded; charset=UTF-8",
-                p.cookies);
+        HwPostResult post;
+        try {
+            post = hwPost(url,
+                    "qrToken=" + ChannelHttp.quoteStrict(p.qrToken),
+                    "application/x-www-form-urlencoded; charset=UTF-8",
+                    p.cookies, 25000);
+        } catch (SocketTimeoutException timeout) {
+            return QrPollResult.pending("等待扫码或网页确认…");
+        }
         HttpResp resp = post.resp;
         p.cookies = post.cookies;
         JSONObject scan;
         try { scan = new JSONObject(resp.body); } catch (Throwable t) { scan = new JSONObject(); }
+        String rc = "0";
+        if (scan.has("resultCode")) {
+            Object rcObj = scan.opt("resultCode");
+            rc = rcObj == null ? "0" : rcObj.toString();
+            if (isBlank(rc)) rc = "0";
+        }
+        if ("103000201".equals(rc)) {
+            PENDING.remove(gameKey);
+            return QrPollResult.expired("二维码已过期，请重新生成");
+        }
         String userId = scan.optString("userID");
         if (isBlank(userId)) {
             if (ENABLE_DEBUG_SETTINGS) {
@@ -139,8 +178,11 @@ public final class HuaweiChannelProvider {
                 List<String> keyList = new ArrayList<>();
                 while (keyIt.hasNext()) keyList.add(keyIt.next());
                 String keys = String.join(",", keyList);
-                String rc = blankTo(scan.optString("resultCode"), scan.optString("errorCode"));
-                ProxyLog.add("[DBG][华为] async HTTP " + resp.statusCode + " pending (rc=" + rc + ", keys=[" + keys + "])");
+                String dbgRc = blankTo(rc, scan.optString("errorCode"));
+                ProxyLog.add("[DBG][华为] async HTTP " + resp.statusCode + " pending (rc=" + dbgRc + ", keys=[" + keys + "])");
+            }
+            if ("103000202".equals(rc)) {
+                return QrPollResult.scanned("已扫码，请在手机端确认…");
             }
             return QrPollResult.pending("等待扫码或网页确认…");
         }
@@ -193,7 +235,8 @@ public final class HuaweiChannelProvider {
         cred.put("expiredTime", 0L);
         cred.put("updatedAt", System.currentTimeMillis());
         ChannelStore.saveCredJson(context, gameKey, ChannelType.HUAWEI, cred);
-        PENDING.remove(gameKey);
+        PENDING.put(gameKey, new PendingHuawei("", "", new LinkedHashMap<String, String>(),
+                true, nick, System.currentTimeMillis()));
         return QrPollResult.success(nick);
     }
 

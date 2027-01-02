@@ -35,6 +35,7 @@ import java.util.zip.GZIPInputStream;
 
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelSession;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
+import cn.ratwl.androidloginios.channel.ChannelModels.SavedQrChannelAccount;
 import cn.ratwl.androidloginios.channel.ChannelSessionManager;
 import cn.ratwl.androidloginios.channel.ChannelStore;
 import cn.ratwl.androidloginios.channel.GameChannelCatalog;
@@ -216,20 +217,32 @@ public class MpayProxyServer {
         final boolean channelArmed = current != null && channel != null && config != null
                 && config.isConfigured()
                 && ChannelStore.summarizeAccount(appContext, current.gameKey, channel).loggedIn;
+        final SavedQrChannelAccount savedQr = (current != null && mode.isSavedQr())
+                ? ChannelStore.findSavedQrAccount(appContext, current.gameKey,
+                        ((ProxyTargetMode.SavedQr) mode).recordId)
+                : null;
+        final boolean qrBridgeArmed = channelArmed || savedQr != null;
 
-        // ── 已武装第三方渠道：二维码自动登录桥 ──
-        if (channelArmed) {
+        // ── 已武装第三方渠道 / 扫码缓存：二维码自动登录桥 ──
+        if (qrBridgeArmed) {
             final ChannelType armedChannel = channel;
             final ActiveProxyTarget armedCurrent = current;
+            final SavedQrChannelAccount armedSavedQr = savedQr;
             if (path.endsWith("/api/qrcode/create_login")) {
-                String uuid = "bridge_" + armedChannel.id + "_"
+                String idTag = armedSavedQr != null ? armedSavedQr.loginChannel : armedChannel.id;
+                String displayLabel = armedSavedQr != null
+                        ? armedSavedQr.displayLabel : armedChannel.displayName;
+                String safeTag = safeBridgeTag(idTag);
+                String uuid = "bridge_" + safeTag + "_"
                         + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
                 JSONObject resp = new JSONObject();
                 resp.put("uuid", uuid);
                 resp.put("qrcode_icon_url", "");
                 resp.put("query_interval", 1);
-                resp.put("scanner_guide_text", "正在自动注入 " + armedChannel.displayName + "，无需扫码...");
-                ProxyLog.add("<< 拦截 create_login (" + armedChannel.shortName + " 自动秒登)");
+                resp.put("scanner_guide_text", "正在自动注入 " + displayLabel + "，无需扫码...");
+                ProxyLog.add("<< 拦截 create_login " + (armedSavedQr != null
+                        ? "(扫码缓存秒登: ch=" + armedSavedQr.loginChannel + ")"
+                        : "(" + armedChannel.shortName + " 自动秒登)"));
                 writeJson(out, 200, resp.toString());
                 return;
             }
@@ -240,6 +253,26 @@ public class MpayProxyServer {
             }
             if (path.endsWith("/api/qrcode/query")) {
                 String uuid = getQueryParam(query, "uuid");
+                if (armedSavedQr != null) {
+                    String effectiveLoginChannel = armedSavedQr.loginChannel;
+                    int srcClientType = armedSavedQr.srcClientType;
+                    if (uuid == null || uuid.isEmpty()) uuid = "bridge_" + safeBridgeTag(effectiveLoginChannel);
+                    JSONObject qrcode = new JSONObject();
+                    qrcode.put("status", 2);
+                    qrcode.put("uuid", uuid);
+                    qrcode.put("valid", 1);
+                    JSONObject loginInfo = new JSONObject();
+                    loginInfo.put("login_channel", effectiveLoginChannel);
+                    loginInfo.put("src_client_type", srcClientType);
+                    loginInfo.put("code", "bridge_" + effectiveLoginChannel + "_" + uuid);
+                    JSONObject resp = new JSONObject();
+                    resp.put("qrcode", qrcode);
+                    resp.put("login_info", loginInfo);
+                    ProxyLog.add("<< 拦截 qrcode/query -> status=2 (扫码缓存 "
+                            + effectiveLoginChannel + ", src=" + srcClientType + ")");
+                    writeJson(out, 200, resp.toString());
+                    return;
+                }
                 if (uuid == null || uuid.isEmpty()) uuid = "bridge_" + armedChannel.id;
                 JSONObject qrcode = new JSONObject();
                 qrcode.put("status", 2);
@@ -260,6 +293,28 @@ public class MpayProxyServer {
                 return;
             }
             if (path.endsWith("/api/users/login/qrcode/exchange_token")) {
+                if (armedSavedQr != null) {
+                    JSONObject userObj = null;
+                    try {
+                        userObj = SavedQrRenewal.ensureFreshUserJson(appContext,
+                                armedCurrent.packageName, armedCurrent.gameKey, armedSavedQr.id, false);
+                    } catch (Throwable ignored) {}
+                    if (userObj == null) {
+                        userObj = ChannelStore.loadSavedQrUserJson(appContext,
+                                armedCurrent.gameKey, armedSavedQr.id);
+                    }
+                    if (userObj == null) {
+                        ProxyLog.add("!! 扫码缓存已失效或不存在 (ch=" + armedSavedQr.loginChannel
+                                + ")，请重新扫码");
+                        writeJson(out, 500, "{\"code\":1001,\"reason\":\"channel_session_expired\"}");
+                        return;
+                    }
+                    JSONObject payload = new JSONObject();
+                    payload.put("user", userObj);
+                    ProxyLog.add("<< 回放扫码缓存凭据成功: ch=" + armedSavedQr.loginChannel);
+                    writeJson(out, 200, payload.toString());
+                    return;
+                }
                 ProxyLog.add(">> 拦截 exchange_token，刷新 " + armedChannel.shortName + " 会话...");
                 ChannelSession session = null;
                 try {
@@ -272,8 +327,11 @@ public class MpayProxyServer {
                     writeJson(out, 500, "{\"code\":1001,\"reason\":\"channel_session_expired\"}");
                     return;
                 }
+                String legacyCv = extractRequestCv(method, query, headers, reqBody);
+                boolean legacyMpay = isLegacyMpayVersion(legacyCv);
                 String userJson = armedChannel.isOfficialIosChannel()
-                        ? buildOfficialIosExchangeUserJson(session, armedCurrent.persistQrLogin)
+                        ? buildOfficialIosExchangeUserJson(session, armedCurrent.persistQrLogin,
+                                legacyMpay && armedCurrent.persistQrLogin)
                         : buildChannelExchangeUserJson(session);
                 ProxyLog.add("<< 注入" + armedChannel.shortName + "凭据成功: ch="
                         + session.loginChannel + " (" + session.diag + ")");
@@ -364,18 +422,16 @@ public class MpayProxyServer {
 
         boolean isIosTarget = mode == ProxyTargetMode.OFFICIAL_IOS
                 || (channel != null && channel.isOfficialIosChannel());
+        String requestCv = extractRequestCv(method, query, headers, reqBody);
+        boolean legacyMpay = isLegacyMpayVersion(requestCv);
         if (up.statusCode == 200 && matchesConfigPath(path)) {
-            String configCv = getQueryParam(query, "cv");
-            if (configCv == null || configCv.isEmpty()) {
-                configCv = extractCvFromUserAgent(headerValue(headers, "user-agent"));
-            }
             writeResponse(out, up.statusCode, "application/json; charset=utf-8",
-                    patchConfig(up.body, isIosTarget && isLegacyMpayVersion(configCv)), null);
+                    patchConfig(up.body, legacyMpay, legacyMpay && isIosTarget), null);
             return;
         }
         if (up.statusCode == 200 && matchesLoginMethodsPath(path)) {
             writeResponse(out, up.statusCode, "application/json; charset=utf-8",
-                    patchLoginMethods(up.body, channelArmed, mode == ProxyTargetMode.OFFICIAL_IOS), null);
+                    patchLoginMethods(up.body, qrBridgeArmed, mode == ProxyTargetMode.OFFICIAL_IOS), null);
             return;
         }
 
@@ -386,8 +442,22 @@ public class MpayProxyServer {
             // 扫码兑换 token 时只有开启「记住账号」才写入 is_from_ticket_login（上游 v2.0.2）
             boolean isQrExchange = path.endsWith("/api/users/login/qrcode/exchange_token");
             boolean persistAccount = !isQrExchange || (current != null && current.persistQrLogin);
+            final ActiveProxyTarget patchCurrent = current;
             byte[] maybePatched = patchOfficialPlatformIfPresent(
-                    up.body, path, targetClientType, tag, persistAccount);
+                    up.body, path, targetClientType, tag, persistAccount, legacyMpay, isQrExchange,
+                    new OfficialUserHook() {
+                        @Override public void onThirdPartyQrExchange(JSONObject user) {
+                            if (patchCurrent == null) return;
+                            SavedQrChannelAccount saved = ChannelStore.saveScannedQrAccount(
+                                    appContext, patchCurrent.gameKey, user);
+                            if (saved != null) {
+                                ProxyLog.add("<< [扫码记住] 已缓存第三方扫码账号: ch=" + saved.loginChannel);
+                                MpayProxyService.notifyAccountStoreChanged(appContext);
+                                SavedQrRenewal.bootstrapRefreshTokenAsync(appContext,
+                                        patchCurrent.packageName, patchCurrent.gameKey, saved.id);
+                            }
+                        }
+                    });
             writeResponse(out, up.statusCode, sanitizeContentType(up.contentType), maybePatched, up.location);
             return;
         }
@@ -407,8 +477,14 @@ public class MpayProxyServer {
         return path.endsWith("/login_methods") && path.length() > "/mpay/games//login_methods".length();
     }
 
+    private interface OfficialUserHook {
+        void onThirdPartyQrExchange(JSONObject user);
+    }
+
     private byte[] patchOfficialPlatformIfPresent(byte[] origBytes, String path, int srcClientType,
-                                                  String tag, boolean persistAccount) {
+                                                  String tag, boolean persistAccount,
+                                                  boolean skipOfficialPcExtInfo,
+                                                  boolean isQrExchange, OfficialUserHook hook) {
         try {
             String text = new String(origBytes, StandardCharsets.UTF_8).trim();
             if (!text.startsWith("{")) return origBytes;
@@ -421,11 +497,28 @@ public class MpayProxyServer {
             if (!hasId && loginCh.isEmpty() && loginType < 0) return origBytes;
             if (!loginCh.isEmpty() && !loginCh.equals("netease") && !loginCh.equals("external_netease")) {
                 // 正版第三方渠道扫码：上游 exchange_token 会漏掉 login_type / realname_status / 昵称等字段，
-                // 仅补齐缺失字段，不覆盖任何已有渠道凭据（上游 v2.2.1）。
+                // 仅补齐缺失字段，不覆盖任何已有渠道凭据（上游 v2.2.1），并可选缓存完整凭据（v2.2.5）。
                 JSONObject existingPcExt = user.optJSONObject("pc_ext_info");
-                if (path.endsWith("/api/users/login/qrcode/exchange_token")
-                        && backfillThirdPartyQrUser(user, existingPcExt, loginType)) {
-                    ProxyLog.add("<< [扫码兼容] 已补齐第三方扫码字段: ch=" + loginCh);
+                if (isQrExchange) {
+                    boolean patched = backfillThirdPartyQrUser(user, existingPcExt,
+                            root.optJSONObject("ext_info"), loginType);
+                    if (persistAccount && hook != null) {
+                        try { hook.onThirdPartyQrExchange(user); } catch (Throwable ignored) {}
+                    }
+                    if (patched) {
+                        ProxyLog.add("<< [扫码兼容] 已补齐第三方扫码字段: ch=" + loginCh);
+                        return root.toString().getBytes(StandardCharsets.UTF_8);
+                    }
+                }
+                return origBytes;
+            }
+            // 旧版 MPay（< 5.10）不识别经 pc_ext_info 注入的 is_from_ticket_login / src_client_type；
+            // 注入 is_remember=false 会让 LoginStore 清理把账号变成 type=17，旧版切端改走 /config。
+            if (skipOfficialPcExtInfo) {
+                JSONObject existingPcExt = user.optJSONObject("pc_ext_info");
+                if (persistAccount && existingPcExt != null) {
+                    user.remove("pc_ext_info");
+                    ProxyLog.add("<< [" + tag + "] 已移除 " + path + " 旧版临时标记 (留号)");
                     return root.toString().getBytes(StandardCharsets.UTF_8);
                 }
                 return origBytes;
@@ -450,8 +543,9 @@ public class MpayProxyServer {
         }
     }
 
-    /** 补齐正版第三方渠道扫码 exchange_token 响应中缺失的字段（上游 v2.2.1 backfillThirdPartyQrUser）。 */
-    private static boolean backfillThirdPartyQrUser(JSONObject user, JSONObject pcExt, int loginType) {
+    /** 补齐正版第三方渠道扫码 exchange_token 响应中缺失的字段（上游 v2.2.5 backfillThirdPartyQrUser）。 */
+    private static boolean backfillThirdPartyQrUser(JSONObject user, JSONObject pcExt,
+                                                    JSONObject topExt, int loginType) {
         boolean patched = false;
         try {
             if (loginType <= 0) {
@@ -486,18 +580,21 @@ public class MpayProxyServer {
                     pcExt.put("src_device_id", srcUdid);
                     patched = true;
                 }
+                if (pcExt.optString("extra_unisdk_data").trim().isEmpty() && topExt != null) {
+                    String topExtra = topExt.optString("extra_unisdk_data", "");
+                    if (!topExtra.trim().isEmpty()) {
+                        pcExt.put("extra_unisdk_data", topExtra);
+                        patched = true;
+                    }
+                }
             }
         } catch (Throwable ignored) {}
         return patched;
     }
 
-    /** 官方 iOS 渠道（Apple ID / iOS QQ）换票专用 user JSON（上游 v2.2.2 buildOfficialIosExchangeUserJson）。 */
-    private String buildOfficialIosExchangeUserJson(ChannelSession session, boolean persistAccount) throws Exception {
-        JSONObject pcExt = new JSONObject();
-        pcExt.put("src_client_type", 2);
-        pcExt.put("is_remember", false);
-        if (persistAccount) pcExt.put("is_from_ticket_login", true);
-
+    /** 官方 iOS 渠道（Apple ID / iOS QQ）换票专用 user JSON（上游 v2.2.5 buildOfficialIosExchangeUserJson）。 */
+    private String buildOfficialIosExchangeUserJson(ChannelSession session, boolean persistAccount,
+                                                    boolean omitPcExtInfo) throws Exception {
         int loginType = session.channel == ChannelType.IOS_QQ ? 10 : 22;
         JSONObject user = new JSONObject();
         user.put("id", session.uid);
@@ -514,7 +611,13 @@ public class MpayProxyServer {
         user.put("mobile_bind_status", parseIntOr(session.extraSauth.get("mobile_bind_status"), 0));
         user.put("related_login_status", parseIntOr(session.extraSauth.get("related_login_status"), 0));
         user.put("force_realname", 0);
-        user.put("pc_ext_info", pcExt);
+        if (!omitPcExtInfo) {
+            JSONObject pcExt = new JSONObject();
+            pcExt.put("src_client_type", 2);
+            pcExt.put("is_remember", false);
+            if (persistAccount) pcExt.put("is_from_ticket_login", true);
+            user.put("pc_ext_info", pcExt);
+        }
         return new JSONObject().put("user", user).toString();
     }
 
@@ -560,7 +663,8 @@ public class MpayProxyServer {
         return new JSONObject().put("user", user).toString();
     }
 
-    private byte[] patchConfig(byte[] origBytes, boolean legacyMuMuIosFallback) {
+    private byte[] patchConfig(byte[] origBytes, boolean legacyMpayAdPlatform,
+                               boolean legacyForceIosPlatform) {
         try {
             JSONObject root = new JSONObject(new String(origBytes, StandardCharsets.UTF_8));
             JSONObject cfg = root.optJSONObject("game");
@@ -583,10 +687,11 @@ public class MpayProxyServer {
                     patchQrObj(created);
                     modules.put("login.qrcode", created);
                 }
-                // 旧版 MPay（< 5.10，如 5.6.0）会丢弃 pc_ext_info.src_client_type（login_channel == "netease"），
-                // 需要靠 ad_platform_list 匹配 ro.build.id 时的 MuMu force_use_platform 兼容；
-                // 新版 MPay（>= 5.10）不要注入，否则会把手机判成模拟器而关闭运营商一键登录（上游 v2.1.5）。
-                if (legacyMuMuIosFallback) {
+                // 旧版 MPay（< 5.10，如 5.0.1 / 5.6.0）不支持 login.qrcode.allow_mobile，
+                // 且把 type=17 扫码登录锁在 ad_platform_list 含 ro.build.id 后面，所有模式都要注入；
+                // iOS 还依赖 modules.login.force_use_platform=2，非 iOS 模式重置为 -1。
+                // 新版 MPay（>= 5.10）不注入，否则会被判成模拟器而关闭运营商一键登录。
+                if (legacyMpayAdPlatform) {
                     JSONObject adPlatformList = cfg.optJSONObject("ad_platform_list");
                     if (adPlatformList == null) {
                         adPlatformList = new JSONObject();
@@ -603,17 +708,39 @@ public class MpayProxyServer {
                         loginModule = new JSONObject();
                         modules.put("login", loginModule);
                     }
-                    loginModule.put("force_use_platform", 2);
+                    loginModule.put("force_use_platform", legacyForceIosPlatform ? 2 : -1);
                 }
             }
-            ProxyLog.add(legacyMuMuIosFallback
+            ProxyLog.add(legacyForceIosPlatform
                     ? "<< 常驻扫码已启用 (/config, 含旧版 iOS 平台兼容)"
-                    : "<< 常驻扫码已启用 (/config)");
+                    : legacyMpayAdPlatform
+                        ? "<< 常驻扫码已启用 (/config, 含旧版扫码入口兼容)"
+                        : "<< 常驻扫码已启用 (/config)");
             return root.toString().getBytes(StandardCharsets.UTF_8);
         } catch (Throwable t) {
             ProxyLog.add("patchConfig 失败，原样透传: " + t.getMessage());
             return origBytes;
         }
+    }
+
+    private static String safeBridgeTag(String idTag) {
+        String cleaned = idTag == null ? "" : idTag.replaceAll("[^a-zA-Z0-9_-]", "_");
+        if (cleaned.length() > 24) cleaned = cleaned.substring(0, 24);
+        return cleaned.isEmpty() ? "qr" : cleaned;
+    }
+
+    /** 取请求 cv：查询参数优先，其次表单体，再退回 UA（上游 v2.2.5 extractRequestCv）。 */
+    private static String extractRequestCv(String method, String query, Map<String, String> headers,
+                                           byte[] reqBody) {
+        String cv = getQueryParam(query, "cv");
+        if (cv != null && !cv.trim().isEmpty()) return cv;
+        if ("POST".equalsIgnoreCase(method) && reqBody != null && reqBody.length > 0
+                && headerValue(headers, "content-type").toLowerCase(Locale.US)
+                        .contains("application/x-www-form-urlencoded")) {
+            cv = getQueryParam(new String(reqBody, StandardCharsets.UTF_8), "cv");
+            if (cv != null && !cv.trim().isEmpty()) return cv;
+        }
+        return extractCvFromUserAgent(headerValue(headers, "user-agent"));
     }
 
     private static String readSystemProperty(String key) {

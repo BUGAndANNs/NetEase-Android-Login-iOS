@@ -38,7 +38,7 @@ public final class SecurityNoticeDialog {
 
         LinearLayout details = UiKit.column(activity);
         details.addView(line(activity, p,
-                "• 发布地址：\n  本项目 Github：github.com/BUGAndANNs/NetEase-Android-Login-iOS\n  上游项目 Github：github.com/Naptila/netease-ios"));
+                "• 发布地址：\n  本项目 Github：github.com/BUGAndANNs/NetEase-Android-Login-iOS\n  上游项目 Github：github.com/Naptila/nodus-ios"));
         details.addView(line(activity, p,
                 "• 若您是付费购买或从陌生渠道获取的安装包，请立即卸载并前往上述项目地址重新下载，切勿在来路不明的版本中登录账号或输入短信验证码。"));
         details.addView(line(activity, p,

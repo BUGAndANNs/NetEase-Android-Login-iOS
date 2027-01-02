@@ -1,11 +1,13 @@
 package cn.ratwl.androidloginios.channel.provider;
 
 import android.content.Context;
+import android.net.Uri;
 import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,14 +15,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelConfig;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelSession;
 import cn.ratwl.androidloginios.channel.ChannelModels.ChannelType;
+import cn.ratwl.androidloginios.channel.ChannelModels.SmsSendResult;
 import cn.ratwl.androidloginios.channel.ChannelModels.UcAccountChoice;
 import cn.ratwl.androidloginios.channel.ChannelModels.UcLoginResult;
 import cn.ratwl.androidloginios.channel.ChannelStore;
 import cn.ratwl.androidloginios.channel.net.ChannelHttp;
+import cn.ratwl.androidloginios.proxy.ProxyLog;
 
 /** 九游 / UC 渠道 Provider（上游 Kotlin UcChannelProvider.kt 的 Java 移植）。 */
 public final class UcChannelProvider {
@@ -36,6 +42,11 @@ public final class UcChannelProvider {
                     "+5a9F/8CAwEAAQ==";
     private static final String DEFAULT_HOST = "sdk.9game.cn";
     private static final String ACCOUNT_HOST = "sdk-account.9game.cn";
+    private static final String RECHECK_CALLBACK_URL = "http://mikasa.ackerman/login/onRecheckSuccess";
+    private static final Pattern RECHECK_CALLBACK_REGEX = Pattern.compile(
+            "^https?://mikasa\\.ackerman/login/onRecheckSuccess(?:[?#].*)?$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REDIRECT_URI_PARAM_REGEX = Pattern.compile(
+            "([?&])redirect_uri=[^&#]*", Pattern.CASE_INSENSITIVE);
 
     private static final Map<String, String> HOST_MAP = new LinkedHashMap<String, String>();
 
@@ -502,52 +513,156 @@ public final class UcChannelProvider {
         return nick;
     }
 
-    public static void sendSms(Context context, String gameKey, ChannelConfig config, String mobile)
-            throws Exception {
-        sendSms(context, gameKey, config, mobile, "86");
+    // ── Security Recheck Helpers ────────────────────────────────────────
+
+    private static boolean isRecheckCode(int code) {
+        return code == 112 || code == 113 || code == 213;
     }
 
-    public static void sendSms(Context context, String gameKey, ChannelConfig config,
-                               String mobile, String countryCode) throws Exception {
-        String m = mobile.trim();
-        String cc = blankTo(trimToEmpty(countryCode), "86");
-        if (m.isEmpty()) throw new IllegalArgumentException("请输入手机号");
+    private static String appendRecheckRedirectUri(String rawUrl) throws Exception {
+        String u = rawUrl == null ? "" : rawUrl.trim();
+        if (u.isEmpty()) return "";
+        String enc = URLEncoder.encode(RECHECK_CALLBACK_URL, "UTF-8");
+        if (REDIRECT_URI_PARAM_REGEX.matcher(u).find()) {
+            return REDIRECT_URI_PARAM_REGEX.matcher(u).replaceAll("$1redirect_uri=" + enc);
+        }
+        int hashIdx = u.indexOf('#');
+        String base = hashIdx >= 0 ? u.substring(0, hashIdx) : u;
+        String hash = hashIdx >= 0 ? u.substring(hashIdx) : "";
+        String sep = base.contains("?") ? "&" : "?";
+        return base + sep + "redirect_uri=" + enc + hash;
+    }
 
-        JSONObject reqData = new JSONObject();
-        reqData.put("mobile", m);
-        reqData.put("countryCode", cc);
+    private static String extractRecheckUrl(JSONObject res) {
+        if (res == null) return "";
+        JSONObject d = res.optJSONObject("data");
+        if (d == null) return "";
+        String rawUrl = optCleanString(d, "authUrl");
+        if (rawUrl.isEmpty()) rawUrl = optCleanString(d, "auth_url");
+        if (rawUrl.isEmpty()) return "";
+        try {
+            return appendRecheckRedirectUri(rawUrl);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
 
-        ApiOutcome outcome = callApiWithSessionRetry(context, gameKey, config,
-                "unifiedAccount.sendSmsCode", reqData);
-        JSONObject st = outcome.res == null ? null : outcome.res.optJSONObject("state");
-        if (st != null && st.optInt("code", -1) == 1) return;
-        throw new IllegalStateException(blankTo(safeMsg(st),
-                "发送失败 (code=" + stateCodeText(st) + ")"));
+    public static boolean isRecheckCallbackUrl(String url) {
+        String u = url == null ? "" : url.trim();
+        return !u.isEmpty() && RECHECK_CALLBACK_REGEX.matcher(u).matches();
+    }
+
+    public static String extractRecheckAuthCode(String callbackUrl) {
+        String normalized = callbackUrl == null ? "" : callbackUrl.replace('#', '?');
+        Uri uri;
+        try {
+            uri = Uri.parse(normalized);
+        } catch (Throwable t) {
+            return "";
+        }
+        if (uri == null) return "";
+        for (String key : new String[]{"auth_code", "authCode", "token", "st", "code"}) {
+            String v = uri.getQueryParameter(key);
+            if (v != null && !v.trim().isEmpty()) return v.trim();
+        }
+        return "";
+    }
+
+    public static SmsSendResult sendSms(Context context, String gameKey, ChannelConfig config, String mobile) {
+        return sendSms(context, gameKey, config, mobile, "86", null);
+    }
+
+    public static SmsSendResult sendSms(Context context, String gameKey, ChannelConfig config,
+                                        String mobile, String countryCode) {
+        return sendSms(context, gameKey, config, mobile, countryCode, null);
+    }
+
+    public static SmsSendResult sendSms(Context context, String gameKey, ChannelConfig config,
+                                        String mobile, String countryCode, String authCode) {
+        try {
+            String m = trimToEmpty(mobile);
+            String cc = blankTo(trimToEmpty(countryCode), "86");
+            String ac = authCode == null ? "" : authCode.trim();
+            if (m.isEmpty()) return SmsSendResult.error("请输入手机号");
+
+            JSONObject dev = initConfig(context, gameKey, config, false);
+            JSONObject reqData = new JSONObject();
+            reqData.put("mobile", m);
+            reqData.put("countryCode", cc);
+            if (!ac.isEmpty()) reqData.put("authCode", ac);
+            JSONObject first = callApi(config, dev, "unifiedAccount.sendSmsCode", reqData);
+            JSONObject st1 = first.optJSONObject("state");
+            int sc1 = st1 == null ? -1 : st1.optInt("code", -1);
+            if (sc1 == 1) return SmsSendResult.sent();
+            if (isRecheckCode(sc1)) {
+                String authUrl = extractRecheckUrl(first);
+                if (isNotBlank(authUrl)) {
+                    ProxyLog.add("[UC] 触发二次安全验证 (send_sms, code=" + sc1 + ")");
+                    return SmsSendResult.needRecheck(authUrl,
+                            blankTo(optCleanString(st1, "msg"), "触发九游二次安全验证"));
+                }
+                return SmsSendResult.error("触发九游安全风控(code=" + sc1 + ")，未返回验证地址，请稍后重试");
+            }
+
+            if (isNotBlank(dev.optString("si")) && ac.isEmpty()) {
+                dev.put("rsaVer", INIT_RSA_VER);
+                dev.put("rsaPubKeyB64", INIT_RSA_PUB_KEY_B64);
+                dev.put("si", "");
+                JSONObject reinit = initConfig(context, gameKey, config, true);
+                JSONObject retry = callApi(config, reinit, "unifiedAccount.sendSmsCode", reqData);
+                JSONObject st2 = retry.optJSONObject("state");
+                int sc2 = st2 == null ? -1 : st2.optInt("code", -1);
+                if (sc2 == 1) return SmsSendResult.sent();
+                if (isRecheckCode(sc2)) {
+                    String authUrl = extractRecheckUrl(retry);
+                    if (isNotBlank(authUrl)) {
+                        ProxyLog.add("[UC] 触发二次安全验证 (send_sms, code=" + sc2 + ")");
+                        return SmsSendResult.needRecheck(authUrl,
+                                blankTo(optCleanString(st2, "msg"), "触发九游二次安全验证"));
+                    }
+                    return SmsSendResult.error("触发九游安全风控(code=" + sc2 + ")，未返回验证地址，请稍后重试");
+                }
+                return SmsSendResult.error(blankTo(optCleanString(st2, "msg"),
+                        "发送失败 (code=" + sc2 + ")"));
+            }
+
+            return SmsSendResult.error(blankTo(optCleanString(st1, "msg"),
+                    "发送失败 (code=" + sc1 + ")"));
+        } catch (Throwable err) {
+            return SmsSendResult.error(err.getMessage() != null ? err.getMessage() : "发送失败");
+        }
     }
 
     public static UcLoginResult loginBySms(Context context, String gameKey, ChannelConfig config,
                                             String mobile, String smsCode) {
-        return loginBySms(context, gameKey, config, mobile, smsCode, "86", null, null);
+        return loginBySms(context, gameKey, config, mobile, smsCode, "86", null, null, null);
     }
 
     public static UcLoginResult loginBySms(Context context, String gameKey, ChannelConfig config,
                                             String mobile, String smsCode, String countryCode) {
-        return loginBySms(context, gameKey, config, mobile, smsCode, countryCode, null, null);
+        return loginBySms(context, gameKey, config, mobile, smsCode, countryCode, null, null, null);
     }
 
     public static UcLoginResult loginBySms(Context context, String gameKey, ChannelConfig config,
                                             String mobile, String smsCode, String countryCode,
                                             String serviceTicket) {
-        return loginBySms(context, gameKey, config, mobile, smsCode, countryCode, serviceTicket, null);
+        return loginBySms(context, gameKey, config, mobile, smsCode, countryCode, serviceTicket, null, null);
     }
 
     public static UcLoginResult loginBySms(Context context, String gameKey, ChannelConfig config,
                                             String mobile, String smsCode, String countryCode,
                                             String serviceTicket, String accountId) {
+        return loginBySms(context, gameKey, config, mobile, smsCode, countryCode, serviceTicket, accountId, null);
+    }
+
+    public static UcLoginResult loginBySms(Context context, String gameKey, ChannelConfig config,
+                                            String mobile, String smsCode, String countryCode,
+                                            String serviceTicket, String accountId, String authCode) {
         try {
             String m = trimToEmpty(mobile);
             String code = trimToEmpty(smsCode);
             String cc = blankTo(trimToEmpty(countryCode), "86");
+            String ac = authCode == null ? "" : authCode.trim();
             if (m.isEmpty() || code.isEmpty()) {
                 return UcLoginResult.error("请输入手机号和验证码");
             }
@@ -558,6 +673,7 @@ public final class UcChannelProvider {
             reqData.put("countryCode", cc);
             reqData.put("smsCode", code);
             reqData.put("loginType", 1);
+            if (!ac.isEmpty()) reqData.put("authCode", ac);
             if (!isNullOrBlank(serviceTicket)) reqData.put("serviceTicket", serviceTicket);
             if (!isNullOrBlank(accountId)) reqData.put("accountId", accountId);
 
@@ -616,6 +732,16 @@ public final class UcChannelProvider {
                 cred.put("updatedAt", System.currentTimeMillis());
                 ChannelStore.saveCredJson(context, gameKey, ChannelType.UC, cred);
                 return UcLoginResult.success(nick);
+            }
+
+            if (isRecheckCode(sc)) {
+                String authUrl = extractRecheckUrl(res);
+                if (isNotBlank(authUrl)) {
+                    ProxyLog.add("[UC] 触发二次安全验证 (login, code=" + sc + ")");
+                    return UcLoginResult.needRecheck(authUrl,
+                            blankTo(optCleanString(st, "msg"), "触发九游二次安全验证"));
+                }
+                return UcLoginResult.error("触发九游安全风控(code=" + sc + ")，未返回验证地址，请稍后重试");
             }
 
             return UcLoginResult.error(blankTo(safeMsg(st), "登录失败 (code=" + sc + ")"));
@@ -735,8 +861,8 @@ public final class UcChannelProvider {
         extra.put("realname", "{\"realname_type\":0,\"age\":22}");
         return new ChannelSession(
                 ChannelType.UC,
-                ChannelType.UC.loginChannel,
-                ChannelType.UC.loginChannel,
+                config.get("login_channel", ChannelType.UC.loginChannel),
+                config.get("app_channel", ChannelType.UC.loginChannel),
                 config.sdkVersion,
                 aid,
                 sid,

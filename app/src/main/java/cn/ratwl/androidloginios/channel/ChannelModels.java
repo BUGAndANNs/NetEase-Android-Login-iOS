@@ -406,25 +406,90 @@ public final class ChannelModels {
         }
     }
 
+    /** 扫码缓存里的第三方渠道账号（上游 v2.2.5 SavedQrChannelAccount）。 */
+    public static final class SavedQrChannelAccount {
+        public final String id;
+        public final String loginChannel;
+        public final String uid;
+        public final String displayLabel;
+        public final int srcClientType;
+        public final long savedAt;
+        public final long expiresAt;
+        public final long refreshExpiresAt;
+        public final boolean hasRefreshToken;
+        public final boolean invalidated;
+
+        public SavedQrChannelAccount(String id, String loginChannel, String uid, String displayLabel,
+                                     int srcClientType, long savedAt, long expiresAt,
+                                     long refreshExpiresAt, boolean hasRefreshToken,
+                                     boolean invalidated) {
+            this.id = id;
+            this.loginChannel = loginChannel;
+            this.uid = uid;
+            this.displayLabel = displayLabel;
+            this.srcClientType = srcClientType;
+            this.savedAt = savedAt;
+            this.expiresAt = expiresAt;
+            this.refreshExpiresAt = refreshExpiresAt;
+            this.hasRefreshToken = hasRefreshToken;
+            this.invalidated = invalidated;
+        }
+    }
+
     /** 二维码轮询结果（sealed interface → 静态工厂 + kind）。 */
     public static final class QrPollResult {
-        public enum Kind { PENDING, SCANNED, NEED_GRANT, SUCCESS, EXPIRED, ERROR }
+        public enum Kind { PENDING, SCANNED, NEED_GRANT, NEED_CAPTCHA, NEED_VERIFY, SUCCESS, EXPIRED, ERROR }
         public final Kind kind;
         public final String message;
         public final String tip;
+        public final String captchaDomain;
+        public final String captchaAppId;
+        public final String verifyUrl;
+        public final String verifyOrigin;
 
-        private QrPollResult(Kind kind, String message, String tip) {
+        private QrPollResult(Kind kind, String message, String tip, String captchaDomain,
+                             String captchaAppId, String verifyUrl, String verifyOrigin) {
             this.kind = kind;
             this.message = message;
             this.tip = tip;
+            this.captchaDomain = captchaDomain;
+            this.captchaAppId = captchaAppId;
+            this.verifyUrl = verifyUrl;
+            this.verifyOrigin = verifyOrigin;
         }
-        public static QrPollResult pending(String m) { return new QrPollResult(Kind.PENDING, m, ""); }
-        public static QrPollResult scanned(String m) { return new QrPollResult(Kind.SCANNED, m, ""); }
-        public static QrPollResult needGrant(String m, String tip) { return new QrPollResult(Kind.NEED_GRANT, m, tip); }
-        public static QrPollResult success(String m) { return new QrPollResult(Kind.SUCCESS, m, ""); }
-        public static QrPollResult expired(String m) { return new QrPollResult(Kind.EXPIRED, m, ""); }
-        public static QrPollResult error(String m) { return new QrPollResult(Kind.ERROR, m, ""); }
+        public static QrPollResult pending(String m) { return new QrPollResult(Kind.PENDING, m, "", "", "", "", ""); }
+        public static QrPollResult scanned(String m) { return new QrPollResult(Kind.SCANNED, m, "", "", "", "", ""); }
+        public static QrPollResult needGrant(String m, String tip) { return new QrPollResult(Kind.NEED_GRANT, m, tip, "", "", "", ""); }
+        public static QrPollResult needCaptcha(String domain, String appId, String m, String tip) {
+            return new QrPollResult(Kind.NEED_CAPTCHA, m, tip, domain, appId, "", "");
+        }
+        public static QrPollResult needVerify(String url, String origin, String m, String tip) {
+            return new QrPollResult(Kind.NEED_VERIFY, m, tip, "", "", url, origin);
+        }
+        public static QrPollResult success(String m) { return new QrPollResult(Kind.SUCCESS, m, "", "", "", "", ""); }
+        public static QrPollResult expired(String m) { return new QrPollResult(Kind.EXPIRED, m, "", "", "", "", ""); }
+        public static QrPollResult error(String m) { return new QrPollResult(Kind.ERROR, m, "", "", "", "", ""); }
         public boolean isSuccess() { return kind == Kind.SUCCESS; }
+    }
+
+    /** 短信发送结果（上游 v2.2.5 SmsSendResult，UC 用）。 */
+    public static final class SmsSendResult {
+        public enum Kind { SENT, NEED_RECHECK, ERROR }
+        public final Kind kind;
+        public final String authUrl;
+        public final String message;
+
+        private SmsSendResult(Kind kind, String authUrl, String message) {
+            this.kind = kind;
+            this.authUrl = authUrl;
+            this.message = message;
+        }
+        public static SmsSendResult sent() { return new SmsSendResult(Kind.SENT, "", ""); }
+        public static SmsSendResult needRecheck(String authUrl, String message) {
+            return new SmsSendResult(Kind.NEED_RECHECK, authUrl, message);
+        }
+        public static SmsSendResult error(String message) { return new SmsSendResult(Kind.ERROR, "", message); }
+        public boolean isSent() { return kind == Kind.SENT; }
     }
 
     /** 渠道凭证实网检测结果（上游 ChannelVerifyResult）。 */
@@ -446,31 +511,36 @@ public final class ChannelModels {
 
     /** UC 登录结果。 */
     public static final class UcLoginResult {
-        public enum Kind { SUCCESS, NEED_SELECT_ACCOUNT, ERROR }
+        public enum Kind { SUCCESS, NEED_SELECT_ACCOUNT, NEED_RECHECK, ERROR }
         public final Kind kind;
         public final String nick;
         public final String mobile;
         public final String serviceTicket;
         public final List<UcAccountChoice> accounts;
         public final String message;
+        public final String authUrl;
 
         private UcLoginResult(Kind kind, String nick, String mobile, String serviceTicket,
-                              List<UcAccountChoice> accounts, String message) {
+                              List<UcAccountChoice> accounts, String message, String authUrl) {
             this.kind = kind;
             this.nick = nick;
             this.mobile = mobile;
             this.serviceTicket = serviceTicket;
             this.accounts = accounts;
             this.message = message;
+            this.authUrl = authUrl;
         }
         public static UcLoginResult success(String nick) {
-            return new UcLoginResult(Kind.SUCCESS, nick, null, null, null, null);
+            return new UcLoginResult(Kind.SUCCESS, nick, null, null, null, null, null);
         }
         public static UcLoginResult needSelectAccount(String mobile, String serviceTicket, List<UcAccountChoice> accounts) {
-            return new UcLoginResult(Kind.NEED_SELECT_ACCOUNT, null, mobile, serviceTicket, accounts, null);
+            return new UcLoginResult(Kind.NEED_SELECT_ACCOUNT, null, mobile, serviceTicket, accounts, null, null);
+        }
+        public static UcLoginResult needRecheck(String authUrl, String message) {
+            return new UcLoginResult(Kind.NEED_RECHECK, null, null, null, null, message, authUrl);
         }
         public static UcLoginResult error(String message) {
-            return new UcLoginResult(Kind.ERROR, null, null, null, null, message);
+            return new UcLoginResult(Kind.ERROR, null, null, null, null, message, null);
         }
     }
 }

@@ -340,6 +340,17 @@ public final class ChannelHttp {
         }
     }
 
+    /** 上游 v2.2.5 ChannelCrypto.hmacSha256Hex（GAS 请求签名）。 */
+    public static String hmacSha256Hex(String key, String data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return bytesToHex(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     public static byte[] aes128CbcEncrypt(byte[] plain, byte[] key, byte[] iv) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
         cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
